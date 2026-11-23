@@ -182,6 +182,12 @@
               >
                 <path d="M2 4h3l3 12h11l3-9H6M9 21h.01M18 21h.01" /></svg
               ><span>Orders</span></button
+            ><button type="button" data-tab="customers_leads"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Customers & Leads</span></button
+            ><button type="button" data-tab="payments_receipts"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Payments & Receipts</span></button
+            ><button type="button" data-tab="production"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Production</span></button
+            ><button type="button" data-tab="fundi_management"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Fundi Management</span></button
+            ><button type="button" data-tab="deliveries"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Deliveries</span></button
+            ><button type="button" data-tab="materials_inventory"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Materials & Inventory</span></button
             ><button type="button" data-tab="workflow_status">
               <svg
                 aria-hidden="true"
@@ -634,6 +640,42 @@
                 based on verified payments, not customer-entered amounts.
               </p>
               <div id="orders-list"></div>
+            </section>
+            <section class="panel tab hide" id="customers_leads">
+              <div class="ops-section-head"><h2>Customers & Leads</h2><span class="ops-section-label">Supabase live view</span></div>
+              <p class="muted">Current customer enquiries and lead records in Supabase. Historical Airtable Clients and Leads are not migrated.</p>
+              <p class="alert ops-safety-note">Review stage: read-only. No legacy Airtable import, Excel write or customer notification is triggered here.</p>
+              <div class="ops-results" id="customers_leads-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
+            </section>
+            <section class="panel tab hide" id="payments_receipts">
+              <div class="ops-section-head"><h2>Payments & Receipts</h2><span class="ops-section-label">Supabase live view</span></div>
+              <p class="muted">Verified ledger entries and receipt records in Supabase. This screen cannot verify payments, issue receipts or modify financial records yet.</p>
+              <p class="alert ops-safety-note">Review stage: read-only. No legacy Airtable import, Excel write or customer notification is triggered here.</p>
+              <div class="ops-results" id="payments_receipts-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
+            </section>
+            <section class="panel tab hide" id="production">
+              <div class="ops-section-head"><h2>Production</h2><span class="ops-section-label">Supabase live view</span></div>
+              <p class="muted">Order-linked production steps currently stored in Supabase. Workflow editing will follow agreed production transitions and staff permissions.</p>
+              <p class="alert ops-safety-note">Review stage: read-only. No legacy Airtable import, Excel write or customer notification is triggered here.</p>
+              <div class="ops-results" id="production-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
+            </section>
+            <section class="panel tab hide" id="fundi_management">
+              <div class="ops-section-head"><h2>Fundi Management</h2><span class="ops-section-label">Supabase live view</span></div>
+              <p class="muted">Current fundi assignments linked to orders. Sensitive pay and advances are intentionally excluded from this overview.</p>
+              <p class="alert ops-safety-note">Review stage: read-only. No legacy Airtable import, Excel write or customer notification is triggered here.</p>
+              <div class="ops-results" id="fundi_management-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
+            </section>
+            <section class="panel tab hide" id="deliveries">
+              <div class="ops-section-head"><h2>Deliveries</h2><span class="ops-section-label">Supabase live view</span></div>
+              <p class="muted">Orders with a scheduled delivery date. Physical delivery jobs, time windows, transport assignment and proof are not yet modeled.</p>
+              <p class="alert ops-safety-note">Review stage: read-only. No legacy Airtable import, Excel write or customer notification is triggered here.</p>
+              <div class="ops-results" id="deliveries-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
+            </section>
+            <section class="panel tab hide" id="materials_inventory">
+              <div class="ops-section-head"><h2>Materials & Inventory</h2><span class="ops-section-label">Supabase live view</span></div>
+              <p class="muted">Airtable Materials and Product Recipes have been audited. We will not display invented stock quantities or create material transactions before validating units, costs and opening balances.</p>
+              <p class="alert ops-safety-note">Review stage: read-only. No legacy Airtable import, Excel write or customer notification is triggered here.</p>
+              <div class="ops-results" id="materials_inventory-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
             </section>
             <section class="panel tab hide" id="workflow_status">
               <h2>Automation readiness</h2>
