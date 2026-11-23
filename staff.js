@@ -551,65 +551,119 @@ async function showReadyMades() {
   $("ready-list").replaceChildren();
   for (const record of records) {
     const card = element("article", null, "item");
+    const test = record.source === "dashboard_pilot_test";
     card.append(
-      element("h3", record.name),
+      element("h3", (record.item_code || "Stock code pending") + " · " + record.name),
       pill(record.status),
-      details([
-        ["Colour", record.colour],
-        ["Selling price", money(record.selling_price_kes)],
-        ["Date added", displayDate(record.date_added)],
-        ["Date sold", displayDate(record.date_sold)],
-        ["Airtable ID", record.airtable_record_id],
-      ]),
     );
-    const availability = element("label", "Update availability");
+    if (test) card.append(element("p", "TEST RECORD: not real stock or a customer sale.", "alert"));
+    card.append(details([
+      ["Stock code", record.item_code],
+      ["Colour", record.colour],
+      ["Selling price", money(record.selling_price_kes)],
+      ["Date added", displayDate(record.date_added)],
+      ["Date sold", displayDate(record.date_sold)],
+      ["Reservation reference", record.reservation_reference],
+      ["Airtable ID", record.airtable_record_id],
+    ]));
+    if (record.status === "Sold") {
+      card.append(element("p", "Sold items are locked. Corrections require a separate authorized process.", "muted"));
+      $("ready-list").append(card);
+      continue;
+    }
+    const panel = element("div", null, "ready-stock-controls");
+    const label = element("label", "Change this individual item’s status");
     const select = element("select");
-    for (const status of ["Available", "Reserved", "Sold", "Unavailable"]) {
+    const options = {
+      Available: ["Reserved","Sold","Unavailable"],
+      Reserved: ["Sold","Available","Unavailable"],
+      Unavailable: ["Available"],
+    };
+    select.append(element("option", "Choose next status"));
+    select.options[0].value = "";
+    for (const status of options[record.status] || []) {
       const option = element("option", status);
-      option.selected = status === record.status;
+      option.value = status;
       select.append(option);
     }
-    availability.append(select);
-    const dateLabel = element("label", "Date sold");
+    label.append(select);
+    const paymentCheck = element("label", null, "ready-payment-check");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.style.width = "auto";
+    paymentCheck.append(check, document.createTextNode("Winnie has checked the payment or approved reservation evidence"));
+    const reference = element("input");
+    reference.placeholder = "Order or customer reference";
+    reference.maxLength = 180;
+    reference.setAttribute("aria-label","Order or customer reference");
+    const reason = element("textarea");
+    reason.placeholder = "Reason for releasing this reservation";
+    reason.setAttribute("aria-label","Reason for stock status change");
+    const soldLabel = element("label","Date sold");
     const soldDate = element("input");
     soldDate.type = "date";
-    soldDate.value = record.date_sold || "";
-    dateLabel.append(soldDate);
-    const save = element("button", "Save status");
+    soldLabel.append(soldDate);
+    const saleConfirmation = element("label",null,"ready-sale-check");
+    const soldCheck = document.createElement("input");
+    soldCheck.type = "checkbox";
+    soldCheck.style.width = "auto";
+    saleConfirmation.append(soldCheck,document.createTextNode("Confirm this exact physical item was sold"));
+    const save = element("button","Save stock change");
+    save.type = "button";
+    function updateFields() {
+      const target = select.value;
+      paymentCheck.classList.toggle("hide",target !== "Reserved");
+      reference.classList.toggle("hide",!(target === "Reserved" || target === "Sold"));
+      soldLabel.classList.toggle("hide",target !== "Sold");
+      saleConfirmation.classList.toggle("hide",target !== "Sold");
+      reason.classList.toggle("hide",!(record.status === "Reserved" && target === "Available"));
+      save.disabled = !target;
+    }
+    select.onchange = updateFields;
     save.onclick = async () => {
-      if (select.value === "Sold" && !soldDate.value) {
-        $("status").textContent = "Date sold required.";
-        soldDate.focus();
+      const status = select.value;
+      if (!status) return;
+      if (status === "Reserved" && (!check.checked || reference.value.trim().length < 3)) {
+        $("status").textContent = "Winnie must confirm the payment check and enter a reference.";
         return;
       }
-      if (
-        !confirm(
-          "Save this stock status in Supabase? Excel will remain on hold.",
-        )
-      )
+      if (status === "Sold" && (!soldCheck.checked || !soldDate.value || (record.status === "Available" && reference.value.trim().length < 3))) {
+        $("status").textContent = "Confirm this exact sale, its date and a reference for a direct sale.";
         return;
+      }
+      if (record.status === "Reserved" && status === "Available" && reason.value.trim().length < 5) {
+        $("status").textContent = "Enter the reason for releasing this reservation.";
+        return;
+      }
+      if (!confirm("Change only " + (record.item_code || record.name) + " from " + record.status + " to " + status + "? No Excel or customer notification will run.")) return;
       save.disabled = true;
       try {
-        await api("update_ready_made", {
+        const result = await api("update_ready_made", {
           id: record.id,
-          status: select.value,
-          date_sold: soldDate.value,
+          expected_status: record.status,
+          expected_updated_at: record.updated_at,
+          status,
+          date_sold: soldDate.value || null,
+          reservation_reference: reference.value,
+          payment_confirmed: check.checked,
+          sale_confirmed: soldCheck.checked,
+          reason: reason.value,
         });
-        $("status").textContent = "Stock status saved. Excel update held.";
-        await Promise.all([showReadyMades(), showWorkflowStatus()]);
+        $("status").textContent = "Saved " + result.item_code + " as " + result.status + " in Supabase. Excel remains on hold.";
+        await showReadyMades();
       } catch (error) {
         showError(error);
+        await showReadyMades();
       } finally {
         save.disabled = false;
       }
     };
-    card.append(availability, dateLabel, save);
+    panel.append(label,paymentCheck,reference,soldLabel,saleConfirmation,reason,save);
+    updateFields();
+    card.append(panel);
     $("ready-list").append(card);
   }
-  if (!records.length)
-    $("ready-list").append(
-      element("p", "No ready-made inventory imported yet.", "muted"),
-    );
+  if (!records.length) $("ready-list").append(element("p","No ready-made inventory imported yet. Create one marked pilot test item below.","muted"));
 }
 
 async function showOrders() {
@@ -706,21 +760,18 @@ $("ready-form").onsubmit = async (e) => {
       name: $("ready-name").value,
       colour: $("ready-colour").value,
       selling_price_kes: $("ready-price").value || null,
-      status: $("ready-status").value,
+      status: "Available",
       date_added: $("ready-date-added").value || null,
-      date_sold: $("ready-date-sold").value || null,
-      airtable_record_id: $("ready-airtable-id").value || null,
+      pilot_test: $("ready-pilot-test").checked,
     };
-    if (payload.status === "Sold" && !payload.date_sold) {
-      $("status").textContent = "Please enter date sold.";
+    if (!payload.pilot_test) {
+      $("status").textContent = "For this controlled pilot, check 'This is a test item'. Live stock creation can be enabled after the pilot passes.";
       return;
     }
-    await api("create_ready_made", payload);
+    const saved = await api("create_ready_made", payload);
     e.target.reset();
-    $("status").textContent =
-      "Saved in Supabase. Excel synchronization held until verified.";
+    $("status").textContent = "Created test stock " + saved.item_code + " in Supabase. No Airtable or Excel sync.";
     await showReadyMades();
-    await showWorkflowStatus();
   } catch (e) {
     $("status").textContent = e.message;
   } finally {
