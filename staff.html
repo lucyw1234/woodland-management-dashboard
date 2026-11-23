@@ -609,42 +609,21 @@
                   <div id="ready-list"></div>
                 </div>
                 <form id="ready-form">
-                  <h3>Add a ready-made item</h3>
-                  <label for="ready-name">Furniture name</label
-                  ><input
-                    id="ready-name"
-                    required
-                    maxlength="180"
-                    placeholder="e.g. 5-seater sofa"
-                  /><label for="ready-colour">Colour</label
-                  ><input id="ready-colour" maxlength="100" /><label
-                    for="ready-price"
-                    >Price (KES)</label
-                  ><input
-                    id="ready-price"
-                    type="number"
-                    min="0"
-                    step=".01"
-                  /><label for="ready-status">Availability</label
-                  ><select id="ready-status">
-                    <option>Available</option>
-                    <option>Reserved</option>
-                    <option>Sold</option>
-                    <option>Unavailable</option></select
-                  ><label for="ready-date-added">Date added</label
-                  ><input id="ready-date-added" type="date" /><label
-                    for="ready-date-sold"
-                    >Date sold (required if Sold)</label
-                  ><input id="ready-date-sold" type="date" /><label
-                    for="ready-airtable-id"
-                    >Existing Airtable record ID (optional for migrated
-                    items)</label
-                  ><input id="ready-airtable-id" /><button
-                    class="primary"
-                    type="submit"
-                  >
-                    Save item
-                  </button>
+                  <h3>Create a single Ready Mades test item</h3>
+                  <p class="muted">For this pilot, all new items start as Available. Each physical piece gets its own unique stock code. No Airtable, Excel, receipt or customer notification will be triggered.</p>
+                  <label for="ready-name">Furniture name</label>
+                  <input id="ready-name" required maxlength="180" placeholder="TEST ONLY - Grey one-seater sofa" />
+                  <label for="ready-colour">Colour</label>
+                  <input id="ready-colour" maxlength="100" placeholder="Grey" />
+                  <label for="ready-price">Selling price (KES, optional)</label>
+                  <input id="ready-price" type="number" min="0" step=".01" />
+                  <label for="ready-date-added">Date added (optional)</label>
+                  <input id="ready-date-added" type="date" />
+                  <label class="ready-pilot-label" for="ready-pilot-test">
+                    <input type="checkbox" id="ready-pilot-test" required />
+                    This is a TEST item, not real stock
+                  </label>
+                  <button class="primary" type="submit">Create test stock item</button>
                 </form>
               </div>
             </section>

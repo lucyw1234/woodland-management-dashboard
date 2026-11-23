@@ -838,3 +838,13 @@ label {
 .product-photo-dialog .photo-dialog-close {display:block;margin:0 0 8px auto;}
 .photo-dialog-image {display:block;width:100%;max-height:73vh;object-fit:contain;}
 .product-photo-dialog .product-gallery-nav {justify-content:center;gap:25px;margin:12px 0 0;}
+
+/* Controlled Ready Mades stock pilot */
+.ready-stock-controls {border-top:1px solid var(--border);margin-top:12px;padding-top:12px;}
+.ready-stock-controls .ready-payment-check,
+.ready-stock-controls .ready-sale-check,
+.ready-pilot-label {display:flex;gap:8px;align-items:flex-start;font-weight:550;margin:10px 0;}
+.ready-stock-controls .ready-payment-check input,
+.ready-stock-controls .ready-sale-check input,
+.ready-pilot-label input {flex:0 0 auto;width:18px;height:18px;margin:3px 0;}
+.ready-stock-controls .alert {font-size:.84rem;}
