@@ -635,16 +635,43 @@
             </section>
             <section class="panel tab hide" id="orders">
               <h2>Orders and balances</h2>
-              <p class="muted">
-                Read-only while we reconcile Airtable and Excel. A balance is
-                based on verified payments, not customer-entered amounts.
-              </p>
+              <p class="muted">Create and edit draft orders. Confirmation, payment verification, receipts, stock reservations and external automations remain disabled.</p>
+              <form id="order-draft-form" class="ops-form">
+                <h3 id="order-form-title">Create order draft</h3>
+                <label for="order-customer">Customer</label>
+                <select id="order-customer" required><option value="">Choose a saved customer</option></select>
+                <label for="order-product">Product (optional)</label>
+                <select id="order-product"><option value="">No product selected</option></select>
+                <label for="order-total">Proposed price in KES (optional, not verified)</label>
+                <input id="order-total" type="number" min="0" step=".01" placeholder="Not set"/>
+                <label for="order-specification">Furniture requirements and notes</label>
+                <textarea id="order-specification" maxlength="3000" rows="3" placeholder="Product, measurements, fabric, colour and any customer requirements"></textarea>
+                <div class="ops-form-buttons">
+                  <button type="submit" class="primary" id="save-order-draft">Save order draft</button>
+                  <button type="button" id="cancel-order-edit" class="hide">Cancel edit</button>
+                </div>
+              </form>
+              <h3>Saved orders</h3>
               <div id="orders-list"></div>
             </section>
             <section class="panel tab hide" id="customers_leads">
               <div class="ops-section-head"><h2>Customers & Leads</h2><span class="ops-section-label">Supabase live view</span></div>
-              <p class="muted">Current customer enquiries and lead records in Supabase. Historical Airtable Clients and Leads are not migrated.</p>
-              <p class="alert ops-safety-note">Review stage: read-only. No legacy Airtable import, Excel write or customer notification is triggered here.</p>
+              <p class="muted">Manage showroom and direct customers in Supabase. Existing WhatsApp leads remain separate. No Airtable history has been imported.</p>
+              <form id="customer-form" class="ops-form">
+                <h3 id="customer-form-title">Add customer</h3>
+                <label for="customer-name">Customer name</label>
+                <input id="customer-name" required maxlength="180" minlength="2" />
+                <label for="customer-phone">Phone (optional)</label>
+                <input id="customer-phone" type="tel" maxlength="40" placeholder="+254..." />
+                <label for="customer-email">Email (optional)</label>
+                <input id="customer-email" type="email" maxlength="200" />
+                <label for="customer-notes">Notes (optional)</label>
+                <textarea id="customer-notes" maxlength="2000" rows="2"></textarea>
+                <div class="ops-form-buttons">
+                  <button type="submit" class="primary">Save customer</button>
+                  <button type="button" class="hide" id="cancel-customer-edit">Cancel edit</button>
+                </div>
+              </form>
               <div class="ops-results" id="customers_leads-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
             </section>
             <section class="panel tab hide" id="payments_receipts">
