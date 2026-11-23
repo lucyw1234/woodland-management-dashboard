@@ -675,10 +675,28 @@
               <div class="ops-results" id="customers_leads-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
             </section>
             <section class="panel tab hide" id="payments_receipts">
-              <div class="ops-section-head"><h2>Payments & Receipts</h2><span class="ops-section-label">Supabase live view</span></div>
-              <p class="muted">Verified ledger entries and receipt records in Supabase. This screen cannot verify payments, issue receipts or modify financial records yet.</p>
-              <p class="alert ops-safety-note">Review stage: read-only. No legacy Airtable import, Excel write or customer notification is triggered here.</p>
-              <div class="ops-results" id="payments_receipts-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
+              <div class="ops-section-head"><h2>Payments &amp; Receipts</h2><span class="ops-section-label">Supabase payment ledger</span></div>
+              <p class="muted">Record reported payments against confirmed orders. Only the owner or Accounts can verify payment evidence, reject entries and request a receipt draft. Balances include only verified payments.</p>
+              <p class="alert ops-safety-note">Receipt generation, sending, refunds and Excel synchronization are not enabled here. Do not use real customer payment details for a test.</p>
+              <form id="payment-form" class="ops-form hide">
+                <h3>Record a pending payment</h3>
+                <label for="payment-order">Confirmed order</label>
+                <select id="payment-order" required><option value="">Select order</option></select>
+                <label for="payment-ref">Payment reference (must be unique)</label>
+                <input id="payment-ref" required minlength="5" maxlength="160" placeholder="M-Pesa code or verified bank reference"/>
+                <label for="payment-method">Payment method</label>
+                <select id="payment-method" required>
+                  <option value="">Select method</option><option>M-Pesa</option><option>Bank transfer</option><option>Cash</option><option>Card</option><option>Other</option>
+                </select>
+                <label for="payment-amount">Amount (KES)</label>
+                <input id="payment-amount" type="number" required min="0.01" step=".01"/>
+                <label for="payment-date">Payment date</label>
+                <input id="payment-date" type="date" required/>
+                <label for="payment-notes">Notes or evidence description (optional)</label>
+                <textarea id="payment-notes" maxlength="1000" rows="2"></textarea>
+                <button class="primary" type="submit">Submit as pending</button>
+              </form>
+              <div class="ops-results" id="payments_receipts-list" aria-live="polite"><p class="muted">Select this section to load records.</p></div>
             </section>
             <section class="panel tab hide" id="production">
               <div class="ops-section-head"><h2>Production</h2><span class="ops-section-label">Supabase live view</span></div>

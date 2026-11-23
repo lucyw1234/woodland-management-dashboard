@@ -865,6 +865,37 @@ const operationsViews = {
   }
 };
 
+async function loadPaymentOrderOptions() {
+  if(!["owner","manager","accounts"].includes(staffRole))return;
+  const data=await api("orders");
+  const select=$("payment-order");
+  const selected=select.value;
+  fillSelect(select,(data.orders||[]).filter(x=>x.status==="confirmed").map(x=>({
+    id:x.id,name:(x.external_order_id||x.id.slice(0,8))+" · "+(x.customer_name||"Customer")+" · "+money(x.total_price_kes)
+  })),"Choose confirmed order",selected);
+}
+$("payment-form").onsubmit=async event=>{
+  event.preventDefault();
+  const button=event.currentTarget.querySelector('button[type="submit"]');
+  button.disabled=true;
+  try{
+    const payload={
+      order_id:$("payment-order").value,
+      reference:$("payment-ref").value,
+      method:$("payment-method").value,
+      amount_kes:$("payment-amount").value,
+      payment_date:$("payment-date").value,
+      notes:$("payment-notes").value
+    };
+    if(!confirm("Submit "+money(payload.amount_kes)+" as a PENDING payment for review? It will NOT reduce the order balance until verified."))return;
+    await api("submit_payment",payload);
+    $("payment-form").reset();
+    $("status").textContent="Payment submitted as pending. The order balance has not changed.";
+    await showOperationsSection("payments_receipts");
+  }catch(error){showError(error);}
+  finally{button.disabled=false;}
+};
+
 async function showOperationsSection(id) {
   const config = operationsViews[id];
   if (!config) return;
@@ -915,20 +946,55 @@ async function showOperationsSection(id) {
       return;
     }
     if (config.special === "finance") {
-      const groups = [
-        {name:"Payments",records:data.payments || [],heading:x=>x.external_payment_reference || x.external_order_id || "Payment record",
-         fields:x=>[["Order",x.external_order_id || x.order_id],["Amount",money(x.amount_kes)],["Verification",x.verification_status],["Method",x.payment_method],["Paid",displayDate(x.payment_date)]]},
-        {name:"Receipts",records:data.receipts || [],heading:x=>x.receipt_number || x.external_order_id || "Receipt record",
-         fields:x=>[["Order",x.external_order_id || x.order_id],["Status",x.status],["Created",displayDate(x.created_at)],["Generated",displayDate(x.generated_at)],["Provider",x.document_provider]]}
-      ];
-      for (const group of groups) {
-        target.append(element("h3",group.name+" ("+group.records.length+" in latest results)"));
-        if (!group.records.length) target.append(element("p","No "+group.name.toLowerCase()+" in Supabase yet.","muted"));
-        for (const record of group.records) {
-          const card = element("article",null,"item");
-          card.append(element("h3",group.heading(record)),details(group.fields(record)));
-          target.append(card);
+      const canSubmit = ["owner","manager","accounts"].includes(staffRole);
+      const canReview = ["owner","accounts"].includes(staffRole);
+      $("payment-form").classList.toggle("hide",!canSubmit);
+      if(canSubmit)await loadPaymentOrderOptions();
+      target.append(element("h3","Payment records ("+(data.payments||[]).length+" shown)"));
+      if (!(data.payments||[]).length) target.append(element("p","No payment records yet in Supabase. Do not enter real payments unless Accounts has reviewed the workflow.","muted"));
+      for (const p of data.payments || []) {
+        const card=element("article",null,"item");
+        card.append(element("h3",p.external_payment_reference||"Payment"),pill(p.verification_status),
+          details([["Order",p.external_order_id||p.order_id],["Amount",money(p.amount_kes)],["Method",p.payment_method],
+            ["Paid date",displayDate(p.payment_date)],["Notes",p.notes],["Reviewed",displayDate(p.verified_at)]]));
+        if(canReview && p.verification_status==="pending") {
+          const verify=element("button","Verify payment"),reject=element("button","Reject payment");
+          verify.type="button";reject.type="button";
+          const review=async decision=>{
+            const reason=prompt(decision==="verified"?"Describe the independent payment evidence you checked (5-500 characters):":"Enter the rejection reason (5-500 characters):");
+            if(reason===null)return;
+            if(reason.trim().length<5||reason.trim().length>500){$("status").textContent="Enter a review reason between 5 and 500 characters.";return;}
+            if(!confirm(decision==="verified"?"Confirm payment "+p.external_payment_reference+" for "+money(p.amount_kes)+" has been independently verified? This changes the order balance.":"Reject this pending payment?"))return;
+            verify.disabled=reject.disabled=true;
+            try{
+              await api("review_payment",{payment_id:p.id,decision,reason:reason.trim(),review_confirmed:true});
+              $("status").textContent="Payment "+decision+" in Supabase. No receipt or message was issued.";
+              await showOperationsSection("payments_receipts");await showOrders();
+            }catch(e){showError(e);await showOperationsSection("payments_receipts");}
+          };
+          verify.onclick=()=>void review("verified");reject.onclick=()=>void review("rejected");
+          card.append(verify,reject);
         }
+        if(canReview && p.verification_status==="verified") {
+          const request=element("button","Request receipt draft");
+          request.type="button";
+          request.onclick=async()=>{
+            if(!confirm("Create one internal, unissued receipt draft for "+p.external_payment_reference+"? No document or customer message will be generated."))return;
+            request.disabled=true;
+            try{await api("request_receipt",{payment_id:p.id});$("status").textContent="Internal receipt draft requested. Not issued or sent.";await showOperationsSection("payments_receipts");}
+            catch(e){showError(e);await showOperationsSection("payments_receipts");}
+          };
+          card.append(request);
+        }
+        target.append(card);
+      }
+      target.append(element("h3","Receipt requests ("+(data.receipts||[]).length+" shown)"));
+      if(!(data.receipts||[]).length)target.append(element("p","No receipt requests yet. Automated document generation remains disabled.","muted"));
+      for(const receipt of data.receipts||[]){
+        const card=element("article",null,"item");
+        card.append(element("h3",receipt.receipt_number||"Unissued receipt draft"),pill(receipt.status),
+          details([["Order",receipt.external_order_id||receipt.order_id],["Status",receipt.status],["Created",displayDate(receipt.created_at)],["Generated",displayDate(receipt.generated_at)]]));
+        target.append(card);
       }
     } else {
       const records = data[config.key] || [];
