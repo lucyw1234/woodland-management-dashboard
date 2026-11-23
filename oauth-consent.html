@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Authorize Woodland connection</title>
+  <style>
+    :root {color-scheme:light;font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#193626;background:#f9f4ec}
+    * {box-sizing:border-box}
+    body {min-height:100vh;margin:0;padding:24px;display:grid;place-items:center}
+    main {width:min(100%,530px);background:white;border:1px solid #e6d8c8;border-radius:18px;padding:30px;box-shadow:0 16px 45px #2d231a16}
+    h1 {margin:0 0 6px;font:700 29px Georgia,serif}
+    h2 {font-size:19px;margin:22px 0 8px}
+    p {line-height:1.55}
+    .muted {font-size:13px;color:#6e655e}
+    label {display:block;margin:15px 0 5px;font-weight:600;font-size:13px}
+    input {width:100%;padding:12px;border:1px solid #a9a29a;border-radius:8px;font:inherit}
+    button {padding:12px 16px;border:0;border-radius:8px;cursor:pointer;font:600 14px system-ui}
+    button:disabled {opacity:.6;cursor:not-allowed}
+    button.primary {background:#621127;color:white}
+    button.secondary {background:#eee7dd;color:#322d29}
+    .actions {display:flex;gap:12px;margin-top:22px}
+    .actions button {flex:1}
+    .detail {background:#f9f4ec;padding:12px;border-radius:8px;overflow-wrap:anywhere;font-size:14px}
+    .error {color:#a3162d;font-size:14px;font-weight:600}
+    [hidden] {display:none!important}
+  </style>
+</head>
+<body>
+<main>
+  <h1>Woodland Furnitures</h1>
+  <p class="muted">Secure application connection</p>
+  <p id="status" role="status">Checking the authorization request...</p>
+  <section id="sign-in" hidden>
+    <h2>Staff sign-in</h2>
+    <p class="muted">Only approved Woodland owners and managers can authorize catalog integrations.</p>
+    <form id="login-form">
+      <label for="email">Email address</label>
+      <input id="email" type="email" autocomplete="username" required>
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <div class="actions"><button class="primary" type="submit">Sign in</button></div>
+    </form>
+  </section>
+  <section id="consent" hidden>
+    <h2>Approve this connection?</h2>
+    <p><strong id="client-name"></strong> requests access to Woodland's product import MCP service.</p>
+    <div class="detail">
+      <p><strong>Requested scopes:</strong> <span id="requested-scopes"></span></p>
+      <p><strong>Return destination:</strong> <span id="redirect-uri"></span></p>
+    </div>
+    <p class="muted">Only approve an app you recognize. Approval shares the authorized account identity with the app and allows it to use permitted Woodland MCP tools. The service does not publish product drafts automatically.</p>
+    <div class="actions">
+      <button class="secondary" id="deny" type="button">Deny</button>
+      <button class="primary" id="approve" type="button">Approve connection</button>
+    </div>
+  </section>
+  <p class="error" id="error" role="alert"></p>
+</main>
+<script type="module">
+import {createClient} from "https://esm.sh/@supabase/supabase-js@2.95.0";
+const supabase=createClient(
+  "https://xwhxvzlsawfktnezogng.supabase.co",
+  "sb_publishable_aC6bFukDLeMSKBDrdr8LMg_12q08JTw",
+  {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}}
+);
+const get=id=>document.getElementById(id);
+const authorizationId=new URL(location.href).searchParams.get("authorization_id");
+function status(message){get("status").textContent=message}
+function error(message){get("error").textContent=message}
+function show(which){get("sign-in").hidden=which!=="sign-in";get("consent").hidden=which!=="consent"}
+async function load(){
+  error("");
+  if(!authorizationId||authorizationId.length>512){status("Invalid authorization request");error("Missing or invalid authorization_id.");return}
+  const {data:{user},error:userError}=await supabase.auth.getUser();
+  if(userError||!user){status("Sign in to continue.");show("sign-in");return}
+  const {data:{session}}=await supabase.auth.getSession();
+  if(!session){status("Sign in to continue.");show("sign-in");return}
+  const response=await fetch("/api/woodland?action=overview",{headers:{"Authorization":"Bearer "+session.access_token},cache:"no-store"});
+  if(!response.ok){status("Access denied");error("This account is not an active authorized Woodland staff account.");return}
+  const staff=await response.json();
+  if(!["owner","manager"].includes(staff.role)){status("Access denied");error("Only a Woodland owner or manager can approve this connection.");return}
+  const {data, error:detailsError}=await supabase.auth.oauth.getAuthorizationDetails(authorizationId);
+  if(detailsError||!data){status("Authorization request unavailable");error(detailsError?.message||"Unable to retrieve OAuth request.");return}
+  if(!("authorization_id" in data)){location.assign(data.redirect_url);return}
+  get("client-name").textContent=data.client?.name||"Unnamed application";
+  get("requested-scopes").textContent=data.scope||"No scopes specified";
+  get("redirect-uri").textContent=data.redirect_uri||"Not provided";
+  status("Signed in as "+user.email+". Review the request below.");
+  show("consent");
+}
+get("login-form").addEventListener("submit",async event=>{
+  event.preventDefault();error("");status("Signing in...");
+  const {error:signInError}=await supabase.auth.signInWithPassword({email:get("email").value,password:get("password").value});
+  if(signInError){status("Sign-in failed");error(signInError.message);return}
+  await load();
+});
+async function decide(approved){
+  error("");status("Processing request...");
+  get("approve").disabled=true;get("deny").disabled=true;
+  try{
+    const {data,error:decisionError}=approved
+      ?await supabase.auth.oauth.approveAuthorization(authorizationId)
+      :await supabase.auth.oauth.denyAuthorization(authorizationId);
+    if(decisionError||!data?.redirect_url)throw new Error(decisionError?.message||"Authorization could not be completed");
+    location.assign(data.redirect_url);
+  }catch(err){
+    status("Authorization not completed");error(err.message);
+    get("approve").disabled=false;get("deny").disabled=false;
+  }
+}
+get("approve").addEventListener("click",()=>decide(true));
+get("deny").addEventListener("click",()=>decide(false));
+load().catch(err=>{status("Connection unavailable");error(err.message)});
+</script>
+</body>
+</html>
