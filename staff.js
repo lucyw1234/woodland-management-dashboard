@@ -666,43 +666,124 @@ async function showReadyMades() {
   if (!records.length) $("ready-list").append(element("p","No ready-made inventory imported yet. Create one marked pilot test item below.","muted"));
 }
 
+let editingCustomer = null;
+let editingDraftOrder = null;
+
+function resetCustomerEditor() {
+  editingCustomer = null;
+  $("customer-form").reset();
+  $("customer-form-title").textContent = "Add customer";
+  $("cancel-customer-edit").classList.add("hide");
+}
+function resetOrderEditor() {
+  editingDraftOrder = null;
+  $("order-draft-form").reset();
+  $("order-form-title").textContent = "Create order draft";
+  $("cancel-order-edit").classList.add("hide");
+}
+function fillSelect(select, records, label, chosen) {
+  select.replaceChildren();
+  const first = element("option",label);
+  first.value = "";
+  select.append(first);
+  for (const record of records) {
+    const option = element("option",record.name);
+    option.value = record.id;
+    select.append(option);
+  }
+  if (chosen) select.value = chosen;
+}
+async function loadOrderFormOptions() {
+  if (!["owner","manager"].includes(staffRole)) {
+    $("order-draft-form").classList.add("hide");
+    return;
+  }
+  $("order-draft-form").classList.remove("hide");
+  const [customerData,productData] = await Promise.all([api("customers_leads"),api("products")]);
+  const chosenCustomer = $("order-customer").value;
+  const chosenProduct = $("order-product").value;
+  fillSelect($("order-customer"),(customerData.customers||[]).map(x=>({id:x.id,name:x.full_name+(x.phone ? " ("+x.phone+")" : "")})),"Choose a saved customer",chosenCustomer);
+  fillSelect($("order-product"),(productData.products||[]).map(x=>({id:x.id,name:x.name})),"No product selected",chosenProduct);
+}
 async function showOrders() {
   $("oc").textContent = "—";
   const data = await api("orders");
   const limited = data.orders.length >= 100;
-  $("oc").textContent =
-    data.total ?? (limited ? "≥" + data.orders.length : data.orders.length);
-  $("orders-detail").textContent =
-    data.total == null && limited
-      ? "Latest orders returned"
-      : "Recorded in Supabase";
+  $("oc").textContent = data.total ?? (limited ? "≥" + data.orders.length : data.orders.length);
+  $("orders-detail").textContent = data.total == null && limited ? "Latest orders returned" : "Recorded in Supabase";
   $("orders-list").replaceChildren();
   for (const order of data.orders) {
-    const card = element("article", null, "item");
-    card.append(
-      element("h3", order.external_order_id || "Order"),
-      pill(order.status),
+    const card = element("article",null,"item");
+    card.append(element("h3",order.external_order_id || "Order "+order.id.slice(0,8)),pill(order.status),
       details([
-        ["Total sale price", money(order.total_price_kes, "Unconfirmed")],
-        [
-          "Verified payments",
-          money(order.verified_payments_kes, "Unavailable"),
-        ],
-        ["Outstanding balance", money(order.balance_kes, "Unknown")],
-        ["Delivery date", displayDate(order.delivery_date)],
-      ]),
-    );
+        ["Customer",order.customer_name || "Legacy customer link not available"],
+        ["Proposed / agreed price",money(order.total_price_kes,"Not set")],
+        ["Verified payments",money(order.verified_payments_kes,"Unavailable")],
+        ["Outstanding balance",money(order.balance_kes,"Unknown")],
+        ["Delivery date",displayDate(order.delivery_date)],
+        ["Requirements",order.customer_specifications?.notes]
+      ]));
+    if (order.status === "draft" && ["owner","manager"].includes(staffRole) && order.customer_id) {
+      const edit=element("button","Edit draft");
+      edit.type="button";
+      edit.onclick=async()=>{
+        await loadOrderFormOptions();
+        editingDraftOrder={id:order.id,updated_at:order.updated_at};
+        $("order-customer").value=order.customer_id;
+        $("order-product").value=order.product_id||"";
+        $("order-total").value=order.total_price_kes??"";
+        $("order-specification").value=order.customer_specifications?.notes || "";
+        $("order-form-title").textContent="Edit order draft";
+        $("cancel-order-edit").classList.remove("hide");
+        $("order-customer").focus();
+      };
+      card.append(edit);
+    }
     $("orders-list").append(card);
   }
   if (!data.orders.length)
-    $("orders-list").append(
-      element(
-        "p",
-        "No orders migrated yet. Existing order history is still in Airtable.",
-        "muted",
-      ),
-    );
+    $("orders-list").append(element("p","No orders in Supabase. Historical orders remain in Airtable.","muted"));
+  await loadOrderFormOptions();
 }
+
+$("cancel-customer-edit").onclick=resetCustomerEditor;
+$("cancel-order-edit").onclick=resetOrderEditor;
+$("customer-form").onsubmit=async (event)=>{
+  event.preventDefault();
+  const save=event.currentTarget.querySelector('button[type="submit"]');
+  save.disabled=true;
+  try {
+    const payload={full_name:$("customer-name").value,phone:$("customer-phone").value,email:$("customer-email").value,notes:$("customer-notes").value};
+    if (editingCustomer) {
+      payload.id=editingCustomer.id;
+      payload.expected_updated_at=editingCustomer.updated_at;
+    }
+    await api(editingCustomer?"update_customer":"create_customer",payload);
+    resetCustomerEditor();
+    $("status").textContent="Customer saved in Supabase. No message or Excel update was triggered.";
+    await showOperationsSection("customers_leads");
+    await loadOrderFormOptions();
+  } catch (e) { showError(e); }
+  finally {save.disabled=false;}
+};
+$("order-draft-form").onsubmit=async (event)=>{
+  event.preventDefault();
+  const save=event.currentTarget.querySelector('button[type="submit"]');
+  save.disabled=true;
+  try {
+    const payload={customer_id:$("order-customer").value,product_id:$("order-product").value || null,
+      quoted_total_kes:$("order-total").value || null,specification:$("order-specification").value};
+    if (editingDraftOrder) {
+      payload.id=editingDraftOrder.id;
+      payload.expected_updated_at=editingDraftOrder.updated_at;
+    }
+    await api(editingDraftOrder?"update_order_draft":"create_order_draft",payload);
+    resetOrderEditor();
+    $("status").textContent="Draft order saved in Supabase. No payment, receipt, stock reservation or notification was triggered.";
+    await showOrders();
+  } catch (e) {showError(e);}
+  finally {save.disabled=false;}
+};
 
 const operationsViews = {
   customers_leads: {
@@ -758,6 +839,42 @@ async function showOperationsSection(id) {
     target.replaceChildren();
     if (data.mode === "not_configured") {
       target.append(element("p",data.reason || config.summary,"alert"));
+      return;
+    }
+    if (id === "customers_leads") {
+      const customers=data.customers || [];
+      const leads=data.records || [];
+      $("customer-form").classList.toggle("hide",!["owner","manager"].includes(staffRole));
+      target.append(element("h3","Customers ("+customers.length+" shown)"));
+      if (!customers.length) target.append(element("p","No direct customers saved yet. Add one using the form.","muted"));
+      for (const customer of customers) {
+        const card=element("article",null,"item");
+        card.append(element("h3",customer.full_name),details([["Phone",customer.phone],["Email",customer.email],["Notes",customer.notes],["Source",customer.source]]));
+        if (["owner","manager"].includes(staffRole)) {
+          const edit=element("button","Edit customer");
+          edit.type="button";
+          edit.onclick=()=>{
+            editingCustomer={id:customer.id,updated_at:customer.updated_at};
+            $("customer-name").value=customer.full_name||"";
+            $("customer-phone").value=customer.phone||"";
+            $("customer-email").value=customer.email||"";
+            $("customer-notes").value=customer.notes||"";
+            $("customer-form-title").textContent="Edit customer";
+            $("cancel-customer-edit").classList.remove("hide");
+            $("customer-name").focus();
+          };
+          card.append(edit);
+        }
+        target.append(card);
+      }
+      target.append(element("h3","WhatsApp leads ("+leads.length+" shown)"));
+      if (!leads.length) target.append(element("p","No WhatsApp leads in Supabase.","muted"));
+      for (const lead of leads) {
+        const card=element("article",null,"item");
+        card.append(element("h3",lead.customer_name||"Unnamed enquiry"),
+          details([["Phone",lead.phone_e164],["Stage",lead.stage],["Source",lead.source],["Assigned to",lead.assigned_to],["First message",lead.first_message]]));
+        target.append(card);
+      }
       return;
     }
     if (config.special === "finance") {
