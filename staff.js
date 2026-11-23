@@ -704,6 +704,96 @@ async function showOrders() {
     );
 }
 
+const operationsViews = {
+  customers_leads: {
+    action: "customers_leads",
+    key: "records",
+    heading: (x) => x.customer_name || "Unnamed enquiry",
+    fields: (x) => [["Phone",x.phone_e164],["Stage",x.stage],["Source",x.source],["Assigned to",x.assigned_to],["Received",displayDate(x.created_at)]],
+    summary: "No customer leads have been recorded in Supabase. Airtable's Clients, Leads and interaction history have not been migrated."
+  },
+  payments_receipts: {
+    action: "payments_receipts",
+    special: "finance",
+    summary: "No payment or receipt records are currently present in Supabase. Historical Airtable amounts are not verified transactions."
+  },
+  production: {
+    action: "production",
+    key: "records",
+    heading: (x) => x.step_name || "Production step",
+    fields: (x) => [["Order",x.external_order_id || x.order_id],["Status",x.status],["Target date",displayDate(x.target_date)],["Completed",displayDate(x.completed_at)],["Notes",x.notes]],
+    summary: "No production steps are recorded in Supabase. The Airtable production structure has not been migrated."
+  },
+  fundi_management: {
+    action: "fundi_management",
+    key: "records",
+    heading: (x) => x.worker_name || "Fundi assignment",
+    fields: (x) => [["Order",x.external_order_id || x.order_id],["Role",x.role],["Status",x.status],["Notes",x.notes]],
+    summary: "No fundi assignments exist yet in Supabase. Payment details are restricted pending approval."
+  },
+  deliveries: {
+    action: "deliveries",
+    key: "records",
+    heading: (x) => x.external_order_id || "Order scheduled for delivery",
+    fields: (x) => [["Order status",x.status],["Expected delivery",displayDate(x.delivery_date)]],
+    summary: "No Supabase orders currently have scheduled delivery dates. A dedicated delivery and dispatch module still needs approved business rules."
+  },
+  materials_inventory: {
+    action: "materials_inventory",
+    key: "records",
+    heading: (x) => x.name || "Material",
+    fields: () => [],
+    summary: "Not configured: Woodland has historical Airtable materials and recipes, but the Supabase material master, stock ledger and approved costing rules are not built."
+  }
+};
+
+async function showOperationsSection(id) {
+  const config = operationsViews[id];
+  if (!config) return;
+  const target = $(id + "-list");
+  if (!target) return;
+  target.replaceChildren(element("p","Loading current Supabase records…","muted"));
+  try {
+    const data = await api(config.action);
+    target.replaceChildren();
+    if (data.mode === "not_configured") {
+      target.append(element("p",data.reason || config.summary,"alert"));
+      return;
+    }
+    if (config.special === "finance") {
+      const groups = [
+        {name:"Payments",records:data.payments || [],heading:x=>x.external_payment_reference || x.external_order_id || "Payment record",
+         fields:x=>[["Order",x.external_order_id || x.order_id],["Amount",money(x.amount_kes)],["Verification",x.verification_status],["Method",x.payment_method],["Paid",displayDate(x.payment_date)]]},
+        {name:"Receipts",records:data.receipts || [],heading:x=>x.receipt_number || x.external_order_id || "Receipt record",
+         fields:x=>[["Order",x.external_order_id || x.order_id],["Status",x.status],["Created",displayDate(x.created_at)],["Generated",displayDate(x.generated_at)],["Provider",x.document_provider]]}
+      ];
+      for (const group of groups) {
+        target.append(element("h3",group.name+" ("+group.records.length+" in latest results)"));
+        if (!group.records.length) target.append(element("p","No "+group.name.toLowerCase()+" in Supabase yet.","muted"));
+        for (const record of group.records) {
+          const card = element("article",null,"item");
+          card.append(element("h3",group.heading(record)),details(group.fields(record)));
+          target.append(card);
+        }
+      }
+    } else {
+      const records = data[config.key] || [];
+      if (!records.length) {
+        target.append(element("p",config.summary,"muted"));
+      } else {
+        target.append(element("p",records.length+" record(s) in the latest Supabase results. Historical Airtable records are excluded.","muted"));
+        for (const record of records) {
+          const card = element("article",null,"item");
+          card.append(element("h3",config.heading(record)),details(config.fields(record)));
+          target.append(card);
+        }
+      }
+    }
+  } catch (error) {
+    target.replaceChildren(element("p",error.message || "Could not load this section.","alert"));
+  }
+}
+
 async function showWorkflowStatus() {
   const {
     actions,
@@ -796,6 +886,7 @@ function selectTab(tab) {
   for (const panel of document.querySelectorAll(".tab"))
     panel.classList.toggle("hide", panel.id !== tab);
   $("status").textContent = "";
+  if (operationsViews[tab]) void showOperationsSection(tab);
   if ($("sidebar").classList.contains("is-open")) setDrawer(false);
   window.scrollTo(0, 0);
 }
