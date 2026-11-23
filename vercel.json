@@ -1,1 +1,1 @@
-{"version":2,"rewrites":[{"source":"/api/woodland","destination":"https://xwhxvzlsawfktnezogng.supabase.co/functions/v1/woodland-management"}]}
+{"version":2,"rewrites":[{"source":"/api/woodland","destination":"https://xwhxvzlsawfktnezogng.supabase.co/functions/v1/woodland-management"},{"source":"/oauth/consent","destination":"/oauth-consent.html"}]}
