@@ -856,3 +856,9 @@ label {
 .ops-results > h3 {margin:20px 0 10px;}
 .ops-safety-note {font-size:.86rem;}
 .ops-nav-symbol {font-size:1.45rem;line-height:1;width:1.5rem;display:inline-flex;align-items:center;justify-content:center;flex:none;}
+
+/* Customer and order draft maintenance */
+.ops-form {border:1px solid var(--border);border-radius:14px;padding:16px;margin:14px 0 22px;max-width:740px;}
+.ops-form h3 {margin-top:0;}
+.ops-form-buttons {display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;}
+.ops-results .item button, #orders-list .item button {margin-top:9px;}
