@@ -319,6 +319,8 @@ function resetProductForm() {
   $("addproduct").reset();
   $("product-form-title").textContent = "Add draft product";
   $("cancel-product-edit").classList.add("hide");
+  $("existing-product-photos").replaceChildren();
+  $("existing-product-photos").classList.add("hide");
 }
 
 function photoList(value) {
@@ -336,40 +338,130 @@ function photoList(value) {
     : [];
 }
 
-function renderProductPhoto(card, product) {
-  const urls = photoList(
-    product.catalog_approved
-      ? product.published_image_urls
-      : product.preview_image_urls,
+function availableProductPhotos(product) {
+  return photoList(
+    product.catalog_approved ? product.published_image_urls : product.preview_image_urls,
   ).filter((url) => /^https:\/\//i.test(url));
-  const hasPhotos =
-    urls.length ||
-    photoList(product.image_urls).length ||
+}
+
+function openProductPhotoViewer(urls, initialIndex, productName) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "product-photo-dialog";
+  const close = element("button", "Close photo viewer", "photo-dialog-close");
+  close.type = "button";
+  const image = element("img", null, "photo-dialog-image");
+  image.alt = productName;
+  const counter = element("span", "", "photo-counter");
+  const nav = element("div", null, "product-gallery-nav");
+  const previous = element("button", "Previous photo");
+  const next = element("button", "Next photo");
+  let index = initialIndex;
+  function update() {
+    image.src = urls[index];
+    image.alt = productName + ", photo " + (index + 1) + " of " + urls.length;
+    counter.textContent = "Photo " + (index + 1) + " of " + urls.length;
+    previous.disabled = urls.length < 2;
+    next.disabled = urls.length < 2;
+  }
+  previous.type = next.type = "button";
+  previous.onclick = () => { index = (index + urls.length - 1) % urls.length; update(); };
+  next.onclick = () => { index = (index + 1) % urls.length; update(); };
+  close.onclick = () => dialog.close();
+  nav.append(previous, counter, next);
+  dialog.append(close, image, nav);
+  dialog.onclose = () => dialog.remove();
+  dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowLeft") previous.click();
+    if (event.key === "ArrowRight") next.click();
+  });
+  document.body.append(dialog);
+  update();
+  dialog.showModal();
+}
+
+function renderProductPhoto(card, product) {
+  const urls = availableProductPhotos(product);
+  const count = photoList(product.image_urls).length ||
     photoList(product.published_image_urls).length;
-  const fallback = () =>
-    element(
-      "div",
-      hasPhotos ? "Photo preview unavailable" : "No product photo",
-      "photo-empty",
-    );
+  const gallery = element("div", null, "product-gallery");
   if (!urls.length) {
-    card.append(fallback());
+    gallery.append(element("div", count ? "Photo preview unavailable" : "No product photo", "photo-empty"));
+    card.append(gallery);
     return;
   }
+  let currentIndex = 0;
+  const main = element("button", null, "product-gallery-main");
+  main.type = "button";
+  main.title = "Open photo gallery";
   const photo = element("img", null, "product-photo");
   photo.alt = product.name;
   photo.loading = "lazy";
   photo.referrerPolicy = "no-referrer";
-  let index = 0;
-  photo.onerror = () => {
-    index++;
-    if (index < urls.length) photo.src = urls[index];
-    else photo.replaceWith(fallback());
-  };
-  photo.src = urls[0];
-  card.append(photo);
+  main.append(photo);
+  main.onclick = () => openProductPhotoViewer(urls, currentIndex, product.name);
+  const strip = element("div", null, "product-gallery-thumbnails");
+  const thumbs = urls.map((url, index) => {
+    const thumbnailButton = element("button", null, "product-gallery-thumb");
+    thumbnailButton.type = "button";
+    thumbnailButton.title = "View photo " + (index + 1);
+    thumbnailButton.setAttribute("aria-label", "View photo " + (index + 1) + " of " + urls.length);
+    const thumbnail = element("img");
+    thumbnail.src = url;
+    thumbnail.alt = product.name + " photo " + (index + 1);
+    thumbnail.loading = "lazy";
+    thumbnail.referrerPolicy = "no-referrer";
+    thumbnailButton.append(thumbnail);
+    thumbnailButton.onclick = () => select(index);
+    strip.append(thumbnailButton);
+    return thumbnailButton;
+  });
+  function select(index) {
+    currentIndex = index;
+    photo.src = urls[index];
+    thumbs.forEach((thumb, i) => thumb.setAttribute("aria-pressed", String(i === index)));
+    counter.textContent = "Photo " + (index + 1) + " of " + urls.length;
+  }
+  const counter = element("span", "", "photo-counter");
+  const nav = element("div", null, "product-gallery-nav");
+  const previous = element("button", "‹ Previous");
+  const next = element("button", "Next ›");
+  previous.type = next.type = "button";
+  previous.onclick = () => select((currentIndex + urls.length - 1) % urls.length);
+  next.onclick = () => select((currentIndex + 1) % urls.length);
+  nav.append(previous, counter, next);
+  gallery.append(main, nav);
+  if (urls.length > 1) gallery.append(strip);
+  card.append(gallery);
+  select(0);
 }
 
+function renderEditProductPhotos(product) {
+  const container = $("existing-product-photos");
+  container.replaceChildren();
+  const urls = availableProductPhotos(product);
+  const count = photoList(product.image_urls).length || photoList(product.published_image_urls).length;
+  container.classList.remove("hide");
+  container.append(element("strong", "Current product photos (" + count + ")"));
+  if (!urls.length) {
+    container.append(element("p", "Photo previews are temporarily unavailable. Reload Products to refresh private photo links.", "muted"));
+    return;
+  }
+  const thumbs = element("div", null, "edit-product-photo-grid");
+  urls.forEach((url, i) => {
+    const button = element("button", null, "edit-product-photo");
+    button.type = "button";
+    button.title = "Open existing photo " + (i + 1);
+    const img = element("img");
+    img.src = url;
+    img.alt = product.name + ", current photo " + (i + 1);
+    img.loading = "lazy";
+    button.append(img);
+    button.onclick = () => openProductPhotoViewer(urls, i, product.name);
+    thumbs.append(button);
+  });
+  container.append(thumbs, element("p", "These photos are already saved. Choosing new files will add photos, not replace the existing ones.", "muted"));
+}
 async function showProducts() {
   $("rc").textContent = "—";
   const data = await api("products");
@@ -444,6 +536,7 @@ async function showProducts() {
       $("pprice").value = product.starting_price_kes ?? "";
       $("pavail").value = product.availability;
       $("product-form-title").textContent = "Edit " + product.name;
+      renderEditProductPhotos(product);
       $("cancel-product-edit").classList.remove("hide");
       $("pname").focus();
     };
