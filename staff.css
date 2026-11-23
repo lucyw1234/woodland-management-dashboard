@@ -848,3 +848,11 @@ label {
 .ready-stock-controls .ready-sale-check input,
 .ready-pilot-label input {flex:0 0 auto;width:18px;height:18px;margin:3px 0;}
 .ready-stock-controls .alert {font-size:.84rem;}
+
+/* Woodland operations sections mapped to authoritative Supabase data. */
+.ops-section-head {display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:9px;}
+.ops-section-label {font-size:.73rem;padding:5px 9px;border:1px solid var(--border);border-radius:50px;color:var(--muted);font-weight:600;}
+.ops-results {margin-top:16px;}
+.ops-results > h3 {margin:20px 0 10px;}
+.ops-safety-note {font-size:.86rem;}
+.ops-nav-symbol {font-size:1.45rem;line-height:1;width:1.5rem;display:inline-flex;align-items:center;justify-content:center;flex:none;}
