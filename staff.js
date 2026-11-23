@@ -738,6 +738,43 @@ async function showOrders() {
         $("order-customer").focus();
       };
       card.append(edit);
+      const confirmOrder = element("button","Confirm order");
+      confirmOrder.type="button";
+      confirmOrder.className="order-confirm-action";
+      confirmOrder.onclick=async()=>{
+        if (!order.customer_id || !(Number(order.total_price_kes)>0) ||
+            (!order.product_id && String(order.customer_specifications?.notes||"").trim().length<10)) {
+          $("status").textContent="Before confirmation, save a customer, a positive agreed price and a product or meaningful furniture requirements.";
+          return;
+        }
+        if (!confirm("Confirm "+(order.external_order_id||"this draft order")+" for "+order.customer_name+" at "+money(order.total_price_kes)+"? This does NOT verify payment, reserve furniture, send a message or generate a receipt.")) return;
+        confirmOrder.disabled=true;
+        try{
+          const result=await api("confirm_order",{id:order.id,expected_updated_at:order.updated_at,confirm_details:true});
+          $("status").textContent="Confirmed "+result.external_order_id+" in Supabase. Payments, receipts and notifications remain separate.";
+          await showOrders();
+        }catch(e){showError(e);await showOrders();}
+        finally{confirmOrder.disabled=false;}
+      };
+      const cancelOrder = element("button","Cancel draft");
+      cancelOrder.type="button";
+      cancelOrder.onclick=async()=>{
+        const reason=prompt("Reason for cancelling this draft (5-400 characters):");
+        if(reason===null)return;
+        if(reason.trim().length<5 || reason.trim().length>400) {
+          $("status").textContent="Provide a cancellation reason between 5 and 400 characters.";
+          return;
+        }
+        if(!confirm("Cancel this DRAFT order only? This will not alter payments, stock or Excel."))return;
+        cancelOrder.disabled=true;
+        try{
+          await api("cancel_order_draft",{id:order.id,expected_updated_at:order.updated_at,reason:reason.trim()});
+          $("status").textContent="Draft cancelled in Supabase. No external sync was triggered.";
+          await showOrders();
+        }catch(e){showError(e);await showOrders();}
+        finally{cancelOrder.disabled=false;}
+      };
+      card.append(confirmOrder,cancelOrder);
     }
     $("orders-list").append(card);
   }
