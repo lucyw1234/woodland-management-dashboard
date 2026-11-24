@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "project": {
+    "name": "WOODLAND PROJECT",
+    "productType": "Internal operations dashboard",
+    "stack": [
+      "HTML",
+      "CSS",
+      "JavaScript",
+      "Supabase"
+    ]
+  },
+  "sources": {
+    "tokens": [
+      "staff.css"
+    ],
+    "components": [
+      "staff.html",
+      "staff.js"
+    ],
+    "assets": [
+      "woodland-logo.webp",
+      "woodland-header.webp"
+    ],
+    "instructions": []
+  },
+  "design": {
+    "colorMode": "light",
+    "colors": {
+      "burgundy": "#6e0f25",
+      "sidebar": "#570c20",
+      "forest": "#142f1d",
+      "cream": "#f7f1ea",
+      "surface": "#fff9f5"
+    },
+    "typography": {
+      "heading": "Georgia",
+      "body": "Segoe UI"
+    },
+    "spacing": {},
+    "radius": {},
+    "shadows": {},
+    "motion": {},
+    "density": "unknown"
+  },
+  "components": {
+    "installed": [],
+    "preferredPrimitives": [],
+    "patterns": []
+  },
+  "constraints": {
+    "must": [],
+    "avoid": []
+  },
+  "decisions": [
+    {
+      "decision": "Follow the approved Woodland dashboard mockup with a fixed burgundy sidebar, cream hero with the supplied furniture scene, four metrics, and two overview panels. Use an off-canvas menu on smaller screens."
+    }
+  ],
+  "evidence": [],
+  "generatedAt": "2026-11-23T22:39:32.731Z"
+}

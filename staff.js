@@ -1,0 +1,874 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
+const config = {
+    url: "https://xwhxvzlsawfktnezogng.supabase.co",
+    key: "sb_publishable_aC6bFukDLeMSKBDrdr8LMg_12q08JTw",
+  },
+  sb = createClient(config.url, config.key),
+  $ = (id) => document.getElementById(id);
+let current = null,
+  staffRole = "",
+  editingProductId = null;
+async function api(action, data) {
+  const {
+    data: { session },
+  } = await sb.auth.getSession();
+  if (!session) throw Error("Sign in first");
+  const u = new URL("/api/woodland", location.origin);
+  const chunks = action.split("&");
+  u.searchParams.set("action", chunks[0]);
+  if (chunks.length > 1) {
+    const kv = chunks[1].split("=");
+    u.searchParams.set(kv[0], decodeURIComponent(kv[1] || ""));
+  }
+  const r = await fetch(u, {
+    method: data ? "POST" : "GET",
+    headers: {
+      Authorization: "Bearer " + session.access_token,
+      "Content-Type": "application/json",
+    },
+    body: data ? JSON.stringify(data) : undefined,
+  });
+  const j = await r.json();
+  if (!r.ok) throw Error(j.error || "Request failed");
+  return j;
+}
+async function uploadPhoto(productId, file) {
+  const {
+    data: { session },
+  } = await sb.auth.getSession();
+  if (!session) throw Error("Sign in required");
+  const form = new FormData();
+  form.append("product_id", productId);
+  form.append("photo", file);
+  const u = new URL("/api/woodland", location.origin);
+  u.searchParams.set("action", "upload_photo");
+  const r = await fetch(u, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + session.access_token },
+    body: form,
+  });
+  const j = await r.json();
+  if (!r.ok) throw Error(j.error || "Photo upload failed");
+  return j;
+}
+const stateLabels = {
+  active: "Active",
+  ai_active: "Active",
+  needs_human: "Needs Human",
+  ai_paused: "Needs Human",
+  human_handling: "Human Handling",
+  resolved: "Resolved",
+};
+let handoffs = [];
+let conversationFilter = "all";
+let conversationRequest = 0;
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function titleCase(value) {
+  return String(value || "Unknown")
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function pill(value, title = titleCase(value)) {
+  const node = element("span", title, "status-pill");
+  node.dataset.state = String(value || "").toLowerCase();
+  return node;
+}
+
+function money(value, empty = "Price not set") {
+  return value == null ? empty : "KES " + Number(value).toLocaleString("en-KE");
+}
+
+function displayDate(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf())
+    ? ""
+    : new Intl.DateTimeFormat("en-KE", {
+        dateStyle: "medium",
+        timeZone: "Africa/Nairobi",
+      }).format(date);
+}
+
+function details(values) {
+  const list = element("dl", null, "record-details");
+  for (const [key, value] of values) {
+    if (value == null || value === "") continue;
+    const cell = element("div");
+    cell.append(element("dt", key), element("dd", value));
+    list.append(cell);
+  }
+  return list;
+}
+
+function showError(error) {
+  $("status").textContent = error.message;
+}
+
+async function loadSection(render, listId, message) {
+  try {
+    await render();
+  } catch (error) {
+    $(listId).replaceChildren(element("p", message, "alert"));
+    showError(error);
+  }
+}
+
+async function refresh() {
+  try {
+    const data = await api("overview");
+    const {
+      data: { session },
+    } = await sb.auth.getSession();
+    if (!session || !$("recovery-panel").classList.contains("hide")) return;
+    staffRole = data.role || "";
+    $("pc").textContent = data.products ?? "—";
+    $("hc").textContent = data.handoffs ?? "—";
+    $("nav-count").textContent = data.handoffs ?? "";
+    $("all-attention").textContent =
+      data.handoffs == null
+        ? "View All →"
+        : "View All (" + data.handoffs + ") →";
+    $("nav-count").classList.toggle("hide", !(data.handoffs > 0));
+    $("notification-dot").classList.toggle("hide", !(data.handoffs > 0));
+    $("profile-role").textContent = staffRole ? titleCase(staffRole) : "Staff";
+    $("staff-role").textContent = $("profile-role").textContent;
+    $("staff-email").textContent = session.user?.email || "";
+    $("login").classList.add("hide");
+    $("app").classList.remove("hide");
+    await Promise.all([
+      loadSection(showHandoffs, "handofflist", "Unable to load handoffs.").then(
+        () => {
+          if ($("handofflist").querySelector(".alert")) {
+            for (const id of ["attention-preview", "conversation-preview"]) {
+              $(id).replaceChildren(
+                element("p", "Unable to load handoffs.", "alert"),
+              );
+            }
+          }
+        },
+      ),
+      loadSection(
+        showProducts,
+        "productlist",
+        "Unable to load the product catalogue.",
+      ),
+      loadSection(showReadyMades, "ready-list", "Unable to load inventory."),
+      loadSection(showOrders, "orders-list", "Unable to load orders."),
+      loadSection(
+        showWorkflowStatus,
+        "workflow-list",
+        "Unable to load provider actions.",
+      ),
+    ]);
+  } catch (error) {
+    if ($("app").classList.contains("hide"))
+      $("authmsg").textContent = error.message;
+    else showError(error);
+  }
+}
+
+function handoffRow(handoff, avatar = false) {
+  const name = handoff.customer_name || "Customer";
+  const row = element("button", null, "preview-row");
+  row.type = "button";
+  const initials = name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join("")
+    .toUpperCase();
+  const marker = element(
+    "span",
+    avatar ? initials : "",
+    avatar ? "avatar" : "avatar preview-symbol",
+  );
+  if (!avatar) marker.append($("handoff-icon").content.cloneNode(true));
+  marker.setAttribute("aria-hidden", "true");
+  const copy = element("span", null, "preview-copy");
+  copy.append(
+    element("strong", name),
+    element("small", handoff.reason || "Customer handoff"),
+  );
+  const meta = element("span", null, "preview-meta");
+  const date = displayDate(handoff.created_at || handoff.updated_at);
+  if (date) meta.append(element("span", date), document.createElement("br"));
+  meta.append(pill(handoff.control_state, stateLabels[handoff.control_state]));
+  const assigned = handoff.assigned_to;
+  if (assigned)
+    meta.append(document.createElement("br"), element("span", assigned));
+  row.append(marker, copy, meta);
+  row.onclick = () => {
+    selectTab("handoffs");
+    conversation(handoff).catch(showError);
+  };
+  return row;
+}
+
+function renderHandoffList(id, records, empty, avatar = false) {
+  $(id).replaceChildren(...records.map((record) => handoffRow(record, avatar)));
+  if (!records.length) $(id).append(element("p", empty, "muted"));
+}
+
+function renderConversationPreview() {
+  const state = stateLabels[conversationFilter];
+  if (conversationFilter === "active" || conversationFilter === "resolved") {
+    $("conversation-preview").replaceChildren(
+      element(
+        "p",
+        state + " conversations are unavailable in the staff handoff feed.",
+        "muted",
+      ),
+    );
+    return;
+  }
+  const records = handoffs.filter(
+    (item) => !state || stateLabels[item.control_state] === state,
+  );
+  renderHandoffList(
+    "conversation-preview",
+    records.slice(0, 3),
+    "No conversations in this view.",
+    true,
+  );
+}
+
+async function showHandoffs() {
+  const data = await api("handoffs");
+  handoffs = data.handoffs;
+  renderHandoffList("handofflist", handoffs, "No pending handoffs.");
+  renderHandoffList(
+    "attention-preview",
+    handoffs.slice(0, 4),
+    "No handoffs need your attention.",
+  );
+  renderConversationPreview();
+}
+
+async function conversation(handoff) {
+  const request = ++conversationRequest;
+  current = null;
+  $("chatname").textContent = handoff.customer_name || "Customer";
+  $("chatname").focus();
+  $("messages").replaceChildren(element("p", "Loading conversation…", "muted"));
+  $("replybox").classList.add("hide");
+  let data;
+  try {
+    data = await api(
+      "conversation&id=" + encodeURIComponent(handoff.conversation_id),
+    );
+  } catch (error) {
+    if (request === conversationRequest)
+      $("messages").replaceChildren(element("p", error.message, "alert"));
+    return;
+  }
+  if (request !== conversationRequest) return;
+  current = handoff;
+  $("messages").replaceChildren();
+  for (const message of data.messages || []) {
+    const bubble = element("div", null, "msg");
+    const direction = String(message.direction || "").toLowerCase();
+    const customer = ["inbound", "incoming", "customer"].includes(direction);
+    bubble.dataset.kind = customer ? "customer" : "internal";
+    bubble.append(
+      element(
+        "strong",
+        customer ? "Customer" : titleCase(direction || "System"),
+      ),
+      document.createTextNode(message.message_text || ""),
+    );
+    $("messages").append(bubble);
+  }
+  if (!data.messages?.length)
+    $("messages").append(element("p", "No messages recorded.", "muted"));
+  if (["needs_human", "ai_paused"].includes(handoff.control_state)) {
+    const button = element("button", "Take Over", "primary");
+    button.type = "button";
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        await api("takeover", { conversation_id: handoff.conversation_id });
+        $("status").textContent = "Human takeover saved. AI paused.";
+        if (request === conversationRequest)
+          await conversation({ ...handoff, control_state: "human_handling" });
+        await refresh();
+      } catch (error) {
+        showError(error);
+      } finally {
+        button.disabled = false;
+      }
+    };
+    $("messages").prepend(button);
+  }
+  if (handoff.control_state === "human_handling") {
+    $("handoff-notes").value = "";
+    $("replybox").classList.remove("hide");
+  }
+}
+
+function resetProductForm() {
+  editingProductId = null;
+  $("addproduct").reset();
+  $("product-form-title").textContent = "Add draft product";
+  $("cancel-product-edit").classList.add("hide");
+}
+
+function photoList(value) {
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return [];
+    }
+  }
+  return Array.isArray(value)
+    ? value
+        .filter((item) => typeof item === "string" && item.trim())
+        .map((item) => item.trim())
+    : [];
+}
+
+function renderProductPhoto(card, product) {
+  const urls = photoList(
+    product.catalog_approved
+      ? product.published_image_urls
+      : product.preview_image_urls,
+  ).filter((url) => /^https:\/\//i.test(url));
+  const hasPhotos =
+    urls.length ||
+    photoList(product.image_urls).length ||
+    photoList(product.published_image_urls).length;
+  const fallback = () =>
+    element(
+      "div",
+      hasPhotos ? "Photo preview unavailable" : "No product photo",
+      "photo-empty",
+    );
+  if (!urls.length) {
+    card.append(fallback());
+    return;
+  }
+  const photo = element("img", null, "product-photo");
+  photo.alt = product.name;
+  photo.loading = "lazy";
+  photo.referrerPolicy = "no-referrer";
+  let index = 0;
+  photo.onerror = () => {
+    index++;
+    if (index < urls.length) photo.src = urls[index];
+    else photo.replaceWith(fallback());
+  };
+  photo.src = urls[0];
+  card.append(photo);
+}
+
+async function showProducts() {
+  $("rc").textContent = "—";
+  const data = await api("products");
+  const draftCount = data.products.filter(
+    (product) => product.catalog_approved === false,
+  ).length;
+  const isLimited =
+    data.products.length < Number($("pc").textContent) ||
+    data.products.length >= 100;
+  $("rc").textContent = isLimited ? "≥" + draftCount : draftCount;
+  $("review-detail").textContent = isLimited
+    ? "Drafts in latest results"
+    : "Catalogue drafts";
+  $("productlist").replaceChildren();
+  for (const product of data.products) {
+    const card = element("article", null, "item");
+    renderProductPhoto(card, product);
+    card.append(
+      element("h3", product.name),
+      element("p", product.category || "Uncategorised", "muted"),
+    );
+    if (product.description) card.append(element("p", product.description));
+    card.append(
+      details([
+        ["Starting price", money(product.starting_price_kes)],
+        ["Availability", titleCase(product.availability)],
+      ]),
+      pill(product.catalog_approved ? "approved" : "draft"),
+    );
+    if (
+      !product.catalog_approved &&
+      (staffRole === "owner" ||
+        (staffRole === "manager" &&
+          product.id === "0e1e127c-480c-4c4c-99b8-f0347ae203f5"))
+    ) {
+      const approve = element(
+        "button",
+        staffRole === "manager"
+          ? "Confirm Winnie approval (test sofa)"
+          : "Approve for AI",
+      );
+      approve.onclick = async () => {
+        if (
+          !confirm(
+            "Approve this product, price and photographs for customer-facing AI use?",
+          )
+        )
+          return;
+        approve.disabled = true;
+        try {
+          await api("approve_product", {
+            product_id: product.id,
+            owner_confirmed: staffRole === "manager",
+          });
+          $("status").textContent = "Product approved.";
+          await showProducts();
+        } catch (error) {
+          showError(error);
+        } finally {
+          approve.disabled = false;
+        }
+      };
+      card.append(document.createElement("br"), approve);
+    } else card.append(document.createElement("br"));
+    const edit = element("button", "Edit");
+    edit.onclick = () => {
+      resetProductForm();
+      editingProductId = product.id;
+      $("pname").value = product.name;
+      $("pcategory").value = product.category || "";
+      $("pdescription").value = product.description || "";
+      $("pprice").value = product.starting_price_kes ?? "";
+      $("pavail").value = product.availability;
+      $("product-form-title").textContent = "Edit " + product.name;
+      $("cancel-product-edit").classList.remove("hide");
+      $("pname").focus();
+    };
+    card.append(edit);
+    $("productlist").append(card);
+  }
+  if (!data.products.length)
+    $("productlist").append(element("p", "No products yet.", "muted"));
+}
+async function showReadyMades() {
+  const { ready_mades: records } = await api("ready_mades");
+  $("ready-list").replaceChildren();
+  for (const record of records) {
+    const card = element("article", null, "item");
+    card.append(
+      element("h3", record.name),
+      pill(record.status),
+      details([
+        ["Colour", record.colour],
+        ["Selling price", money(record.selling_price_kes)],
+        ["Date added", displayDate(record.date_added)],
+        ["Date sold", displayDate(record.date_sold)],
+        ["Airtable ID", record.airtable_record_id],
+      ]),
+    );
+    const availability = element("label", "Update availability");
+    const select = element("select");
+    for (const status of ["Available", "Reserved", "Sold", "Unavailable"]) {
+      const option = element("option", status);
+      option.selected = status === record.status;
+      select.append(option);
+    }
+    availability.append(select);
+    const dateLabel = element("label", "Date sold");
+    const soldDate = element("input");
+    soldDate.type = "date";
+    soldDate.value = record.date_sold || "";
+    dateLabel.append(soldDate);
+    const save = element("button", "Save status");
+    save.onclick = async () => {
+      if (select.value === "Sold" && !soldDate.value) {
+        $("status").textContent = "Date sold required.";
+        soldDate.focus();
+        return;
+      }
+      if (
+        !confirm(
+          "Save this stock status in Supabase? Excel will remain on hold.",
+        )
+      )
+        return;
+      save.disabled = true;
+      try {
+        await api("update_ready_made", {
+          id: record.id,
+          status: select.value,
+          date_sold: soldDate.value,
+        });
+        $("status").textContent = "Stock status saved. Excel update held.";
+        await Promise.all([showReadyMades(), showWorkflowStatus()]);
+      } catch (error) {
+        showError(error);
+      } finally {
+        save.disabled = false;
+      }
+    };
+    card.append(availability, dateLabel, save);
+    $("ready-list").append(card);
+  }
+  if (!records.length)
+    $("ready-list").append(
+      element("p", "No ready-made inventory imported yet.", "muted"),
+    );
+}
+
+async function showOrders() {
+  $("oc").textContent = "—";
+  const data = await api("orders");
+  const limited = data.orders.length >= 100;
+  $("oc").textContent =
+    data.total ?? (limited ? "≥" + data.orders.length : data.orders.length);
+  $("orders-detail").textContent =
+    data.total == null && limited
+      ? "Latest orders returned"
+      : "Recorded in Supabase";
+  $("orders-list").replaceChildren();
+  for (const order of data.orders) {
+    const card = element("article", null, "item");
+    card.append(
+      element("h3", order.external_order_id || "Order"),
+      pill(order.status),
+      details([
+        ["Total sale price", money(order.total_price_kes, "Unconfirmed")],
+        [
+          "Verified payments",
+          money(order.verified_payments_kes, "Unavailable"),
+        ],
+        ["Outstanding balance", money(order.balance_kes, "Unknown")],
+        ["Delivery date", displayDate(order.delivery_date)],
+      ]),
+    );
+    $("orders-list").append(card);
+  }
+  if (!data.orders.length)
+    $("orders-list").append(
+      element(
+        "p",
+        "No orders migrated yet. Existing order history is still in Airtable.",
+        "muted",
+      ),
+    );
+}
+
+async function showWorkflowStatus() {
+  const {
+    actions,
+    events,
+    provider_delivery_enabled: enabled,
+  } = await api("workflow_status");
+  $("provider-status").textContent =
+    enabled === false
+      ? "Live provider delivery is disabled."
+      : "Provider delivery status is unavailable.";
+  const eventList = $("event-summary");
+  eventList.replaceChildren();
+  for (const event of events || []) {
+    const item = element("li");
+    item.append(
+      pill(event.status),
+      document.createTextNode("  " + event.total + " event(s)"),
+    );
+    eventList.append(item);
+  }
+  if (!eventList.children.length)
+    eventList.append(element("li", "No business events recorded.", "muted"));
+  $("workflow-list").replaceChildren();
+  const groups = new Map();
+  for (const action of actions) {
+    if (!groups.has(action.action_type)) groups.set(action.action_type, []);
+    groups.get(action.action_type).push(action);
+  }
+  for (const [type, entries] of groups) {
+    const card = element("article", null, "item");
+    card.append(element("h3", titleCase(type)));
+    for (const action of entries) {
+      const row = element("p");
+      row.append(
+        pill(action.status),
+        document.createTextNode("  " + action.total + " action(s)"),
+      );
+      card.append(row);
+    }
+    $("workflow-list").append(card);
+  }
+  if (!actions.length)
+    $("workflow-list").append(
+      element("p", "No business actions recorded yet.", "muted"),
+    );
+}
+$("ready-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const submit = e.currentTarget.querySelector("[type=submit]");
+  if (submit.disabled) return;
+  submit.disabled = true;
+  try {
+    const payload = {
+      name: $("ready-name").value,
+      colour: $("ready-colour").value,
+      selling_price_kes: $("ready-price").value || null,
+      status: $("ready-status").value,
+      date_added: $("ready-date-added").value || null,
+      date_sold: $("ready-date-sold").value || null,
+      airtable_record_id: $("ready-airtable-id").value || null,
+    };
+    if (payload.status === "Sold" && !payload.date_sold) {
+      $("status").textContent = "Please enter date sold.";
+      return;
+    }
+    await api("create_ready_made", payload);
+    e.target.reset();
+    $("status").textContent =
+      "Saved in Supabase. Excel synchronization held until verified.";
+    await showReadyMades();
+    await showWorkflowStatus();
+  } catch (e) {
+    $("status").textContent = e.message;
+  } finally {
+    submit.disabled = false;
+  }
+};
+function setDrawer(open, restoreFocus = true) {
+  $("sidebar").classList.toggle("is-open", open);
+  $("nav-backdrop").classList.toggle("hide", !open);
+  $("nav-open").setAttribute("aria-expanded", String(open));
+  if (open) document.querySelector("nav button.on")?.focus();
+  else if (restoreFocus) $("nav-open").focus();
+}
+
+function selectTab(tab) {
+  for (const button of document.querySelectorAll("nav button")) {
+    const active = button.dataset.tab === tab;
+    button.classList.toggle("on", active);
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+  for (const panel of document.querySelectorAll(".tab"))
+    panel.classList.toggle("hide", panel.id !== tab);
+  $("status").textContent = "";
+  if ($("sidebar").classList.contains("is-open")) setDrawer(false);
+  window.scrollTo(0, 0);
+}
+
+for (const button of document.querySelectorAll("nav button"))
+  button.onclick = () => selectTab(button.dataset.tab);
+for (const id of ["all-attention", "open-conversations", "notifications"])
+  $(id).onclick = () => selectTab("handoffs");
+$("nav-open").onclick = () =>
+  setDrawer(!$("sidebar").classList.contains("is-open"));
+$("nav-backdrop").onclick = () => setDrawer(false);
+window.matchMedia("(max-width: 800px)").addEventListener("change", (event) => {
+  if (!event.matches) setDrawer(false, false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && $("sidebar").classList.contains("is-open"))
+    setDrawer(false);
+});
+for (const button of document.querySelectorAll(".segments button")) {
+  button.onclick = () => {
+    conversationFilter = button.dataset.state;
+    for (const segment of document.querySelectorAll(".segments button")) {
+      segment.setAttribute("aria-pressed", String(segment === button));
+    }
+    if (!$("handofflist").querySelector(".alert")) renderConversationPreview();
+  };
+}
+$("cancel-product-edit").onclick = resetProductForm;
+function togglePassword(id, button) {
+  const input = $(id);
+  const visible = input.type === "text";
+  input.type = visible ? "password" : "text";
+  $(button).textContent = visible ? "Show" : "Hide";
+  $(button).setAttribute("aria-pressed", String(!visible));
+}
+$("toggle-password").onclick = () =>
+  togglePassword("password", "toggle-password");
+$("toggle-new-password").onclick = () =>
+  togglePassword("new-password", "toggle-new-password");
+$("forgot-password").onclick = async () => {
+  const email = $("email").value.trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(email)) {
+    $("authmsg").textContent = "Enter your registered email address first.";
+    return;
+  }
+  $("authmsg").textContent = "Requesting a password reset email…";
+  try {
+    const { error } = await sb.auth.resetPasswordForEmail(email, {
+      redirectTo: location.origin + "/staff.html",
+    });
+    $("authmsg").textContent = error
+      ? "Unable to request reset: " + error.message
+      : "If this email has an account, a password reset link will arrive in your inbox. Check Spam too.";
+  } catch (e) {
+    $("authmsg").textContent = "Reset request failed. Please try again.";
+  }
+};
+const hash = new URLSearchParams(location.hash.slice(1));
+if (hash.get("type") === "recovery")
+  $("recovery-panel").classList.remove("hide");
+sb.auth.onAuthStateChange((event) => {
+  if (event === "PASSWORD_RECOVERY") {
+    $("app").classList.add("hide");
+    $("login").classList.remove("hide");
+    $("recovery-panel").classList.remove("hide");
+    $("authmsg").textContent =
+      "Recovery verified. Choose your new password below.";
+  }
+});
+$("save-new-password").onclick = async () => {
+  const password = $("new-password").value;
+  if (password.length < 12) {
+    $("recovery-status").textContent = "Please use at least 12 characters.";
+    return;
+  }
+  const { error } = await sb.auth.updateUser({ password });
+  if (error) {
+    $("recovery-status").textContent = error.message;
+    return;
+  }
+  $("recovery-status").textContent = "Password updated. You may now sign in.";
+  $("recovery-panel").classList.add("hide");
+  $("new-password").value = "";
+  await sb.auth.signOut();
+  $("authmsg").textContent =
+    "Your password was changed. Sign in using your new password.";
+};
+$("signin").onclick = async () => {
+  const { error } = await sb.auth.signInWithPassword({
+    email: $("email").value,
+    password: $("password").value,
+  });
+  if (error) {
+    $("authmsg").textContent = error.message;
+    return;
+  }
+  await refresh();
+};
+$("register").onclick = async () => {
+  const email = $("email").value.trim().toLowerCase(),
+    password = $("password").value;
+  if (!email || password.length < 12) {
+    $("authmsg").textContent =
+      "Enter your approved staff email and a password of at least 12 characters.";
+    return;
+  }
+  const { error } = await sb.auth.signUp({
+    email,
+    password,
+    options: { emailRedirectTo: location.origin },
+  });
+  $("authmsg").textContent = error
+    ? error.message
+    : "Registration requested. Check your email for a verification link, then return here and sign in. If you already have an account, use Sign in.";
+};
+$("logout").onclick = async () => {
+  await sb.auth.signOut();
+  location.reload();
+};
+$("resume-ai").onclick = async () => {
+  if (!current || current.control_state !== "human_handling") return;
+  if (
+    !confirm(
+      "Have you finished speaking with this customer on WhatsApp? Resume AI for this conversation?",
+    )
+  )
+    return;
+  const btn = $("resume-ai");
+  btn.disabled = true;
+  try {
+    const r = await api("resume_ai", {
+      conversation_id: current.conversation_id,
+      notes: $("handoff-notes").value,
+    });
+    $("status").textContent = r.pilot_active
+      ? "Human handoff closed. AI resumed for the active pilot session."
+      : "Human handoff closed. AI marked ready, but normal replies remain disabled unless a pilot session is active.";
+    $("replybox").classList.add("hide");
+    current = null;
+    conversationRequest++;
+    $("messages").replaceChildren();
+    $("chatname").textContent = "Select a customer";
+    await showHandoffs();
+    await refresh();
+  } catch (e) {
+    $("status").textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+};
+$("addproduct").onsubmit = async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector("[type=submit]");
+  if (submit.disabled) return;
+  const photos = Array.from($("pphotos").files);
+  if (
+    photos.some(
+      (photo) =>
+        !["image/jpeg", "image/png", "image/webp"].includes(photo.type) ||
+        photo.size > 5242880 ||
+        photo.size < 10,
+    )
+  ) {
+    $("status").textContent = "Select JPG, PNG or WebP photos up to 5 MB each.";
+    return;
+  }
+  const payload = {
+    name: $("pname").value,
+    category: $("pcategory").value,
+    description: $("pdescription").value,
+    starting_price_kes: $("pprice").value || null,
+    availability: $("pavail").value,
+  };
+  if (editingProductId) payload.product_id = editingProductId;
+  submit.disabled = true;
+  $("cancel-product-edit").disabled = true;
+  let productId;
+  let uploaded = 0;
+  try {
+    const saved = await api(
+      editingProductId ? "update_product" : "create_product",
+      payload,
+    );
+    productId = saved.id;
+    for (const photo of photos) {
+      await uploadPhoto(productId, photo);
+      uploaded++;
+    }
+    resetProductForm();
+    $("status").textContent =
+      "Saved product draft with " +
+      uploaded +
+      " new photo(s). Review required before AI visibility.";
+    await refresh();
+  } catch (error) {
+    if (productId) {
+      editingProductId = productId;
+      $("product-form-title").textContent = "Edit " + payload.name;
+      $("cancel-product-edit").classList.remove("hide");
+      $("pphotos").value = "";
+      $("status").textContent =
+        "Draft saved. " +
+        uploaded +
+        " of " +
+        photos.length +
+        " photos uploaded. Select the remaining photos and save again. " +
+        error.message;
+      await refresh();
+    } else showError(error);
+  } finally {
+    submit.disabled = false;
+    $("cancel-product-edit").disabled = false;
+  }
+};
+if (
+  hash.get("type") !== "recovery" &&
+  (await sb.auth.getSession()).data.session
+)
+  refresh();
