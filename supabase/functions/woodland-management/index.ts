@@ -20,6 +20,28 @@ function photoList(value: unknown): string[] {
     : [];
 }
 
+function validProductPhoto(id: string, path: string) {
+  return path.startsWith(id + "/") && !/[\\?#]/.test(path) &&
+    !path.split("/").some(segment => !segment || segment === "." || segment === "..");
+}
+
+async function signProductPhotos(paths: string[]) {
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!key) throw Error("Storage configuration unavailable");
+  const service = createClient(BASE, key, {auth:{persistSession:false,autoRefreshToken:false}});
+  const storage = service.storage.from("woodland-product-photos");
+  const signed = new Map<string,string>();
+  for(let start=0;start<paths.length;start+=50) {
+    const batch=paths.slice(start,start+50);
+    const {data,error}=await storage.createSignedUrls(batch,600);
+    if(error) throw error;
+    for(const result of data || []) {
+      if(result.signedUrl && result.path) signed.set(result.path,result.signedUrl);
+    }
+  }
+  return signed;
+}
+
 async function cataloguePhotos(rows: Record<string, any>[]) {
   const products = rows.map(row => ({
     ...row,
@@ -28,28 +50,21 @@ async function cataloguePhotos(rows: Record<string, any>[]) {
     image_urls: photoList(row.image_urls),
     published_image_urls: row.catalog_approved ? photoList(row.published_image_urls) : [],
     preview_image_urls: [] as string[],
+    preview_expires_at: 0,
   }));
-  const draftPaths = new Map();
-  for (const product of products) {
-    if (product.catalog_approved) continue;
-    for (const path of product.image_urls) {
-      if (path.startsWith(product.id + "/") && !/[\\?#]/.test(path) &&
-          !path.split("/").some(segment => !segment || segment === "." || segment === "..")) {
-        draftPaths.set(path, product);
+  const paths = products.flatMap(product => product.catalog_approved ? [] :
+    product.image_urls.filter(path => validProductPhoto(product.id, path)));
+  if (!paths.length) return products;
+  try {
+    const signed = await signProductPhotos(paths);
+    for (const product of products) {
+      if (!product.catalog_approved) {
+        product.preview_image_urls = product.image_urls.map(path => signed.get(path) || "");
+        product.preview_expires_at = Date.now() + 540000;
       }
     }
-  }
-  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!key || !draftPaths.size) return products;
-  const service = createClient(BASE, key, { auth: { persistSession: false, autoRefreshToken: false } });
-  try {
-    const { data } = await service.storage.from("woodland-product-photos")
-      .createSignedUrls([...draftPaths.keys()], 600);
-    for (const result of data || []) {
-      if (result.signedUrl) draftPaths.get(result.path)?.preview_image_urls.push(result.signedUrl);
-    }
   } catch {
-    // Keep the catalogue available if private photo signing is temporarily unavailable.
+    console.warn("Woodland draft photo batch signing unavailable");
   }
   return products;
 }
@@ -82,6 +97,20 @@ Deno.serve(async(req)=>{
     if(req.method==="GET"&&action==="handoffs"){
       const rows=await query("select h.id handoff_id,c.id conversation_id,l.customer_name,c.whatsapp_jid,c.control_state,h.reason,h.assigned_to,h.created_at from woodland.handoff_requests h join woodland.conversations c on c.id=h.conversation_id join woodland.leads l on l.id=c.lead_id where h.request_status in ('pending','acknowledged') order by h.created_at desc limit 60");
       return reply({handoffs:rows});
+    }
+    if(req.method==="GET"&&action==="product_previews"){
+      const id=u.searchParams.get("id") || "";
+      if(!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id))return reply({error:"Invalid product"},400);
+      const [product]=await query("select image_urls,catalog_approved from woodland.products where id=$1",[id]);
+      if(!product)return reply({error:"Product not found"},404);
+      if(product.catalog_approved)return reply({error:"Refresh Products for the published gallery"},409);
+      const refs=photoList(product.image_urls);
+      try {
+        const signed=await signProductPhotos(refs.filter(path=>validProductPhoto(id,path)));
+        return reply({urls:refs.map(path=>signed.get(path)||""),expires_at:Date.now()+540000});
+      } catch {
+        return reply({error:"Private photo previews are temporarily unavailable"},503);
+      }
     }
     if(req.method==="GET"&&action==="products"){
       const rows=await query("select id,name,category,description,starting_price_kes,availability,image_urls,published_image_urls,catalog_approved,ai_visible from woodland.products order by updated_at desc limit 100");
