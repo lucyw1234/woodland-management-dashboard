@@ -1,3 +1,4 @@
+import { bindShowroom } from "./showroom.js";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 const config = {
     url: "https://xwhxvzlsawfktnezogng.supabase.co",
@@ -16,17 +17,16 @@ async function api(action, data) {
   const u = new URL("/api/woodland", location.origin);
   const chunks = action.split("&");
   u.searchParams.set("action", chunks[0]);
-  if (chunks.length > 1) {
-    const kv = chunks[1].split("=");
-    u.searchParams.set(kv[0], decodeURIComponent(kv[1] || ""));
+  for (const [key, value] of new URLSearchParams(chunks.slice(1).join("&"))) {
+    u.searchParams.set(key, value);
   }
   const r = await fetch(u, {
     method: data ? "POST" : "GET",
     headers: {
       Authorization: "Bearer " + session.access_token,
-      "Content-Type": "application/json",
+      ...(data instanceof FormData ? {} : { "Content-Type": "application/json" }),
     },
-    body: data ? JSON.stringify(data) : undefined,
+    body: data instanceof FormData ? data : data ? JSON.stringify(data) : undefined,
   });
   const j = await r.json();
   if (!r.ok) throw Error(j.error || "Request failed");
@@ -706,13 +706,15 @@ async function loadOrderFormOptions() {
   fillSelect($("order-product"),(productData.products||[]).map(x=>({id:x.id,name:x.name})),"No product selected",chosenProduct);
 }
 async function showOrders() {
-  $("oc").textContent = "—";
-  const data = await api("orders");
-  const limited = data.orders.length >= 100;
-  $("oc").textContent = data.total ?? (limited ? "≥" + data.orders.length : data.orders.length);
-  $("orders-detail").textContent = data.total == null && limited ? "Latest orders returned" : "Recorded in Supabase";
+  await showroom.refresh();
+}
+
+async function showLegacyOrders(id) {
+  $("showroom-legacy").hidden = false;
+  $("showroom-legacy").open = true;
+  const data = await api("orders&"+new URLSearchParams({id}));
   $("orders-list").replaceChildren();
-  for (const order of data.orders) {
+  for (const order of data.orders.filter(order => order.id === id)) {
     const card = element("article",null,"item");
     card.append(element("h3",order.external_order_id || "Order "+order.id.slice(0,8)),pill(order.status),
       details([
@@ -752,8 +754,8 @@ async function showOrders() {
         try{
           const result=await api("confirm_order",{id:order.id,expected_updated_at:order.updated_at,confirm_details:true});
           $("status").textContent="Confirmed "+result.external_order_id+" in Supabase. Payments, receipts and notifications remain separate.";
-          await showOrders();
-        }catch(e){showError(e);await showOrders();}
+          await showOrders(); await showLegacyOrders(id);
+        }catch(e){showError(e);await showOrders(); await showLegacyOrders(id);}
         finally{confirmOrder.disabled=false;}
       };
       const cancelOrder = element("button","Cancel draft");
@@ -770,16 +772,16 @@ async function showOrders() {
         try{
           await api("cancel_order_draft",{id:order.id,expected_updated_at:order.updated_at,reason:reason.trim()});
           $("status").textContent="Draft cancelled in Supabase. No external sync was triggered.";
-          await showOrders();
-        }catch(e){showError(e);await showOrders();}
+          await showOrders(); await showLegacyOrders(id);
+        }catch(e){showError(e);await showOrders(); await showLegacyOrders(id);}
         finally{cancelOrder.disabled=false;}
       };
       card.append(confirmOrder,cancelOrder);
     }
     $("orders-list").append(card);
   }
-  if (!data.orders.length)
-    $("orders-list").append(element("p","No orders in Supabase. Historical orders remain in Airtable.","muted"));
+  if (!data.orders.some(order => order.id === id))
+    $("orders-list").append(element("p","This legacy order is outside the current legacy list.","muted"));
   await loadOrderFormOptions();
 }
 
@@ -818,6 +820,7 @@ $("order-draft-form").onsubmit=async (event)=>{
     resetOrderEditor();
     $("status").textContent="Draft order saved in Supabase. No payment, receipt, stock reservation or notification was triggered.";
     await showOrders();
+    $("showroom-legacy").open = false;
   } catch (e) {showError(e);}
   finally {save.disabled=false;}
 };
@@ -870,7 +873,7 @@ async function loadPaymentOrderOptions() {
   const data=await api("orders");
   const select=$("payment-order");
   const selected=select.value;
-  fillSelect(select,(data.orders||[]).filter(x=>x.status==="confirmed").map(x=>({
+  fillSelect(select,(data.orders||[]).filter(x=>["confirmed","Received","In Production","Ready","Delivered"].includes(x.status)).map(x=>({
     id:x.id,name:(x.external_order_id||x.id.slice(0,8))+" · "+(x.customer_name||"Customer")+" · "+money(x.total_price_kes)
   })),"Choose confirmed order",selected);
 }
@@ -1327,3 +1330,5 @@ if (
   (await sb.auth.getSession()).data.session
 )
   refresh();
+
+const showroom = bindShowroom({ api, money, role: () => staffRole, showLegacyOrders });
