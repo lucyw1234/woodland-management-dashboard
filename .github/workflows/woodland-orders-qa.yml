@@ -56,7 +56,7 @@ jobs:
             echo 'Supabase stack failed to start or apply the migrations.'
             exit 1
           fi
-      - name: Run authenticated Orders integration suite
+      - name: Run authenticated Orders suite with sanitized HTTP diagnostics
         run: node supabase/tests/ci/run.mjs
       - name: Browser smoke test against local services
         if: success()

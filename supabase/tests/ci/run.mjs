@@ -68,7 +68,9 @@ try {
           signed.host = expectedStorage.host;
         }
         assertEquals(signed.origin, expectedStorage.origin);
-      `);
+      `)
+      .replace('    assertEquals(response.status, expected, action);',
+        '    console.log("QA_HTTP", action, response.status, expected);\n    assertEquals(response.status, expected, action);');
     const test = join(qa,"showroom_integration_test.ts");
     await writeFile(test, adapted);
     const allowed = "WOODLAND_QA_EDGE_URL,WOODLAND_QA_SUPABASE_URL,WOODLAND_QA_OWNER_TOKEN,WOODLAND_QA_MANAGER_TOKEN";
@@ -79,10 +81,20 @@ try {
       encoding:"utf8", stdio:["ignore","pipe","pipe"],
     });
     if (run.status !== 0) {
-      // Keep response content and diagnostics containing tokens out of the artifact.
-      // Only disclose a source line number from our own test file to locate a failed assertion.
-      const match = (run.stderr + "\n" + run.stdout).match(/showroom_integration_test\.ts:(\d+):\d+/g);
+      const output = ((run.stderr || "") + "\n" + (run.stdout || "")).replace(/\x1b\[[0-9;]*m/g,"");
+      const match = output.match(/showroom_integration_test\.ts:(\d+):\d+/g);
       if (match?.length) report.testLocations = [...new Set(match)].slice(0,8);
+      const http = output.match(/QA_HTTP [a-z_]+ [1-5][0-9]{2} [1-5][0-9]{2}/g);
+      if (http?.length) report.recentHttp = http.slice(-8);
+      const diagnostics = [
+        ["test resource or operation leak", /Leaks detected|leaked|resource sanitizer/i],
+        ["module load or type error", /Could not find module|Import .* failed|TS\d{4}|Module not found/i],
+        ["loopback connection failure", /Connection refused|error sending request|client error/i],
+        ["network permission denied", /NotCapable|Requires net access/i],
+        ["assertion failed", /AssertionError/],
+        ["isolated endpoint guard", /Use the Edge Function directly on the isolated Supabase QA project/],
+      ];
+      report.diagnostic = diagnostics.find(([,pattern])=>pattern.test(output))?.[0] || "unclassified test failure";
       throw Error();
     }
     stage = "verify notifications stayed held";
