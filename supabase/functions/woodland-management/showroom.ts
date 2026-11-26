@@ -12,14 +12,12 @@ export type Reply = (body: unknown, status?: number) => Response;
 const orderList = `
   select o.id,o.external_order_id,o.status,o.sales_type,o.created_at,o.delivery_date,
     c.full_name as customer_name,coalesce(o.showroom_product,p.name) as product_name,
-    s.display_name as served_by_name,b.total_price_kes,
-    case when o.sales_type is not null then totals.balance_kes else b.balance_kes end as balance_kes,
+    s.display_name as served_by_name,b.total_payable_kes,b.balance_kes,
     o.fabric_code,o.fabric_source,o.fabric_quantity,f.display_name as fabric_assignee_name,
     o.updated_at::text as version,
     (select id from woodland.order_attachments a where a.order_id=o.id and a.kind='fabric'
       order by created_at desc,id limit 1) as fabric_photo
   from woodland.orders o join woodland.verified_order_balances b on b.order_id=o.id
-  left join woodland.showroom_order_totals totals on totals.order_id=o.id
   left join woodland.customers c on c.id=o.customer_id
   left join woodland.products p on p.id=o.product_id
   left join woodland.staff_accounts s on s.id=o.served_by
@@ -73,7 +71,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
     if (action === "showroom_receipts") {
       const records=await query(`
         select r.id,r.status,r.receipt_number,r.document_url,r.document_provider,r.generated_at,r.showroom_snapshot is not null as approved_showroom,o.sales_type is not null as showroom_order,
-          o.external_order_id,c.full_name as customer_name,case when p.verification_status='verified' then p.amount_kes end as amount_kes,coalesce(r.generation_error,a.last_error) as last_error
+          o.external_order_id,c.full_name as customer_name,coalesce((r.showroom_snapshot->>'amount')::numeric,case when p.verification_status='verified' then p.amount_kes end) as amount_kes,coalesce(r.generation_error,a.last_error) as last_error
         from woodland.receipts r join woodland.orders o on o.id=r.order_id
         left join woodland.customers c on c.id=o.customer_id
         left join woodland.order_payments p on p.id=r.payment_id
@@ -87,12 +85,10 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
     if (action === "showroom_order") {
       const [order] = await query(`
         select o.*,o.updated_at::text as version,c.full_name as customer_name,c.phone as customer_phone,
-          m.item_code,b.verified_payments_kes,totals.customer_transport_kes,totals.total_payable_kes,
-          case when o.sales_type is not null then totals.balance_kes else b.balance_kes end as balance_kes
+          m.item_code,b.verified_payments_kes,b.customer_transport_kes,b.total_payable_kes,b.balance_kes
         from woodland.orders o left join woodland.customers c on c.id=o.customer_id
         left join woodland.ready_mades m on m.id=o.ready_made_id
-        join woodland.verified_order_balances b on b.order_id=o.id
-        left join woodland.showroom_order_totals totals on totals.order_id=o.id where o.id=$1`,[id]);
+        join woodland.verified_order_balances b on b.order_id=o.id where o.id=$1`,[id]);
       if (!order) return reply({error:"Order not found"},404);
       const attachments = await query("select id,kind,original_name from woodland.order_attachments where order_id=$1 order by created_at,id",[id]);
       const payments = await query(`

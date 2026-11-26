@@ -70,10 +70,10 @@ export async function receiptAction(req: Request,url: URL,action: string,me: Sta
   if(req.method==="GET" && action==="showroom_receipt_invoice"){
     const [row]=await query(`
       select o.external_order_id,c.full_name as customer,o.confirmed_at,o.transport_agreement as transport,
-        o.transport_amount_kes as transport_amount,o.transport_notes,t.furniture_price_kes as furniture_price,
+        o.transport_amount_kes as transport_amount,o.transport_notes,t.total_price_kes as furniture_price,
         t.customer_transport_kes as customer_transport,t.total_payable_kes as total_payable,t.balance_kes as balance
       from woodland.orders o join woodland.customers c on c.id=o.customer_id
-      join woodland.showroom_order_totals t on t.order_id=o.id
+      join woodland.verified_order_balances t on t.order_id=o.id
       where o.id=$1 and o.confirmed_at is not null and lower(o.status)<>'cancelled' and t.total_payable_kes is not null`,[id]);
     if(!row)return reply({error:"Confirm the order and complete transport terms before opening its invoice"},409);
     const pdf=await makeDocument(row.external_order_id,row,new Date(row.confirmed_at).toISOString(),true);

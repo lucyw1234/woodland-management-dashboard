@@ -212,8 +212,8 @@ export function bindShowroom({api,money,role,showLegacyOrders}) {
             catch(error){results.prepend(node("p",errorText(error)));}
           })])));
       else results.replaceChildren(table(
-        ["Order","Customer","Sales type","Product","Amount","Verified balance","Status","Expected delivery","Served by"],
-        rows.map(r=>[orderButton(r),r.customer_name,types[r.sales_type],r.product_name,money(r.total_price_kes,"—"),
+        ["Order","Customer","Sales type","Product","Total payable","Verified balance","Status","Expected delivery","Served by"],
+        rows.map(r=>[orderButton(r),r.customer_name,types[r.sales_type],r.product_name,money(r.total_payable_kes,"—"),
           money(r.balance_kes,"—"),status(r.status),nairobi(r.delivery_date),r.served_by_name])));
       byId("showroom-pagination").hidden=!page&&!data.more;
       byId("showroom-page").textContent="Page "+(page+1);

@@ -228,18 +228,26 @@ $$;
 revoke all on function woodland.save_showroom_order(uuid,jsonb) from public, anon, authenticated;
 grant execute on function woodland.save_showroom_order(uuid,jsonb) to service_role;
 
-create view woodland.showroom_order_totals with (security_invoker=true) as
-select b.order_id,b.external_order_id,b.total_price_kes as furniture_price_kes,
-  charge.customer_transport_kes,
-  b.total_price_kes+charge.customer_transport_kes as total_payable_kes,
-  b.verified_payments_kes,
-  b.total_price_kes+charge.customer_transport_kes-b.verified_payments_kes as balance_kes
-from woodland.verified_order_balances b join woodland.orders o on o.id=b.order_id
-cross join lateral (select case o.transport_agreement
-  when 'free' then 0::numeric
-  when 'client' then o.transport_amount_kes
-  when 'shared' then round(o.transport_amount_kes/2,2)
-  end as customer_transport_kes) charge
-where o.sales_type is not null;
-revoke all on woodland.showroom_order_totals from public,anon,authenticated;
-grant select on woodland.showroom_order_totals to service_role;
+-- Preserve the original columns and their types for existing API callers.
+create or replace view woodland.verified_order_balances with (security_invoker=true) as
+with paid as (
+  select order_id,
+    coalesce(sum(amount_kes) filter(where verification_status='verified'),0::numeric) as verified,
+    count(*) filter(where verification_status='pending') as pending
+  from woodland.order_payments group by order_id
+), charges as (
+  select o.id,o.external_order_id,o.quoted_total_kes,
+    case
+      when o.sales_type is null or o.transport_agreement='free' then 0::numeric
+      when o.transport_agreement='client' then o.transport_amount_kes
+      when o.transport_agreement='shared' then round(o.transport_amount_kes/2,2)
+    end as customer_transport_kes
+  from woodland.orders o
+)
+select c.id as order_id,c.external_order_id,c.quoted_total_kes as total_price_kes,
+  coalesce(p.verified,0::numeric)::numeric(12,2) as verified_payments_kes,
+  c.quoted_total_kes+c.customer_transport_kes-coalesce(p.verified,0::numeric) as balance_kes,
+  coalesce(p.pending,0::bigint) as pending_payment_records,
+  c.customer_transport_kes,
+  c.quoted_total_kes+c.customer_transport_kes as total_payable_kes
+from charges c left join paid p on p.order_id=c.id;

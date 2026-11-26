@@ -921,7 +921,7 @@ async function loadPaymentOrderOptions() {
   const select=$("payment-order");
   const selected=select.value;
   fillSelect(select,(data.orders||[]).filter(x=>["confirmed","Received","In Production","Ready","Delivered"].includes(x.status)).map(x=>({
-    id:x.id,name:(x.external_order_id||x.id.slice(0,8))+" · "+(x.customer_name||"Customer")+" · "+money(x.total_price_kes)
+    id:x.id,name:(x.external_order_id||x.id.slice(0,8))+" · "+(x.customer_name||"Customer")+" · "+money(x.total_payable_kes,"Total pending")
   })),"Choose confirmed order",selected);
 }
 $("payment-form").onsubmit=async event=>{

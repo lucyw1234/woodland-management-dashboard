@@ -17,7 +17,7 @@ begin
   end if;
   select jsonb_build_object('order_number',o.external_order_id,'customer',c.full_name,
     'amount',p.amount_kes,'balance',b.balance_kes,'reference',p.external_payment_reference,
-    'payment_date',p.payment_date,'furniture_price',b.furniture_price_kes,
+    'payment_date',p.payment_date,'furniture_price',b.total_price_kes,
     'customer_transport',b.customer_transport_kes,'total_payable',b.total_payable_kes,
     'method',p.payment_method,'transport',o.transport_agreement,'transport_amount',o.transport_amount_kes,
     'transport_notes',o.transport_notes)
@@ -25,7 +25,7 @@ begin
   from woodland.receipts r join woodland.orders o on o.id=r.order_id
   join woodland.customers c on c.id=o.customer_id
   join woodland.order_payments p on p.id=r.payment_id and p.order_id=o.id
-  join woodland.showroom_order_totals b on b.order_id=o.id
+  join woodland.verified_order_balances b on b.order_id=o.id
   where r.id=receipt and r.status='draft' and o.sales_type is not null and o.transport_agreement is not null
     and p.verification_status='verified' and b.total_payable_kes is not null
   for update of r,p;
@@ -46,7 +46,7 @@ returns trigger language plpgsql set search_path=pg_catalog,woodland as $$
 begin
   if new.verification_status='verified' and exists (
     select 1 from woodland.orders where id=new.order_id and sales_type is not null
-  ) then
+  ) and not exists (select 1 from woodland.receipts where payment_id=new.id) then
     insert into woodland.receipts(order_id,payment_id,receipt_request_key,status)
       values(new.order_id,new.id,'payment:'||new.id,'draft')
       on conflict(receipt_request_key) do nothing;
@@ -56,3 +56,14 @@ end;
 $$;
 create trigger request_verified_showroom_receipt after insert or update of verification_status on woodland.order_payments
 for each row execute function woodland.request_verified_showroom_receipt();
+
+
+create function woodland.protect_issued_receipt()
+returns trigger language plpgsql set search_path=pg_catalog,woodland as $$
+begin
+  raise exception 'Issued receipts are immutable' using errcode='23514';
+end;
+$$;
+
+create trigger protect_issued_receipt before update or delete on woodland.receipts
+for each row when (old.status='issued') execute function woodland.protect_issued_receipt();
