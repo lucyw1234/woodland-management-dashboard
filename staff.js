@@ -1,3 +1,4 @@
+import { bindShowroom } from "./showroom.js";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 const config = {
     url: "https://xwhxvzlsawfktnezogng.supabase.co",
@@ -1096,6 +1097,11 @@ function setDrawer(open, restoreFocus = true) {
   else if (restoreFocus) $("nav-open").focus();
 }
 
+async function showLegacyOrders() {
+  $("showroom-legacy").open = true;
+  await showOrders();
+}
+
 function selectTab(tab) {
   for (const button of document.querySelectorAll("nav button")) {
     const active = button.dataset.tab === tab;
@@ -1106,6 +1112,7 @@ function selectTab(tab) {
   for (const panel of document.querySelectorAll(".tab"))
     panel.classList.toggle("hide", panel.id !== tab);
   $("status").textContent = "";
+  if (tab === "orders") void showroom.refresh();
   if (operationsViews[tab]) void showOperationsSection(tab);
   if ($("sidebar").classList.contains("is-open")) setDrawer(false);
   window.scrollTo(0, 0);
@@ -1113,25 +1120,7 @@ function selectTab(tab) {
 
 for (const button of document.querySelectorAll("nav button"))
   button.onclick = () => selectTab(button.dataset.tab);
-const showroomViewMessages = {
-  all: "Showroom order records and search will be available after activation.",
-  custom: "Custom order records and furniture specifications will be available after activation.",
-  ready_made: "Showroom ready-made purchase records will be available after activation. The existing Ready Mades section is available in the sidebar.",
-  repair: "Showroom repair requests will be available after activation.",
-  fabric: "Outstanding fabric purchases from showroom orders will be available after activation.",
-  production: "Showroom production stages and timelines will be available after activation.",
-  receipts: "Showroom deposits, payment approvals and receipt issuance will be available after activation. The existing Payments & Receipts section is available in the sidebar.",
-};
-const showroomViews = document.querySelectorAll("[data-order-view]");
-for (const button of showroomViews) {
-  button.onclick = () => {
-    for (const view of showroomViews)
-      view.setAttribute("aria-pressed", String(view === button));
-    $("showroom-view-title").textContent = button.textContent;
-    $("showroom-view-message").textContent = showroomViewMessages[button.dataset.orderView];
-  };
-}
-$("showroom-new").onclick = () => $("showroom-dialog").showModal();
+const showroom = bindShowroom({ api, money, role: () => staffRole, showLegacyOrders, enabled: false });
 for (const id of ["all-attention", "open-conversations", "notifications"])
   $(id).onclick = () => selectTab("handoffs");
 $("nav-open").onclick = () =>
