@@ -1,0 +1,12 @@
+# Woodland product photo imports
+
+The five MCP actions keep the existing Supabase staff sign-in. Managers can read and work on their own import jobs, while the owner can review all jobs. Every Drive download checks the file's direct parent, size, media type and download permission using the Google Drive API. Drafts remain private and unpriced.
+
+## Enable a manager's folder
+
+1. Enable the Google Drive API in the Google Cloud project for a dedicated Woodland service account. Make that account a Viewer on the existing import folder and each additional approved folder. For Joe, obtain the exact folder ID and have the folder owner share it with the service account.
+2. Set the Supabase Edge Function secret `WOODLAND_DRIVE_SERVICE_ACCOUNT` to the service account JSON. Set `WOODLAND_DRIVE_FOLDER_GRANTS` to a JSON object keyed by verified Supabase Auth user UUID, with arrays of explicitly approved direct folder IDs as values. The existing folder remains available to active managers and the owner.
+3. Deploy `woodland-product-import` with its existing JWT gateway setting. In ChatGPT, sign in to the Woodland connector as the authorized staff member and provide the approved folder ID to `queue_drive_images`. No Google token belongs in the MCP request.
+4. Before rollout, test the legacy folder and Joe's folder with their authorized accounts. Verify a file from outside the approved folder is rejected, and that creating a draft leaves price, approval and publication untouched.
+
+For dashboard uploads, use Products and choose JPEG, PNG or WebP files up to 4 MB each on the draft form.

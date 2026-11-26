@@ -1,3 +1,4 @@
+import { bindShowroom } from "./showroom.js";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 const config = {
     url: "https://xwhxvzlsawfktnezogng.supabase.co",
@@ -16,18 +17,18 @@ async function api(action, data) {
   const u = new URL("/api/woodland", location.origin);
   const chunks = action.split("&");
   u.searchParams.set("action", chunks[0]);
-  if (chunks.length > 1) {
-    const kv = chunks[1].split("=");
-    u.searchParams.set(kv[0], decodeURIComponent(kv[1] || ""));
+  for (const [key, value] of new URLSearchParams(chunks.slice(1).join("&"))) {
+    u.searchParams.set(key, value);
   }
   const r = await fetch(u, {
     method: data ? "POST" : "GET",
     headers: {
       Authorization: "Bearer " + session.access_token,
-      "Content-Type": "application/json",
+      ...(data instanceof FormData ? {} : { "Content-Type": "application/json" }),
     },
-    body: data ? JSON.stringify(data) : undefined,
+    body: data instanceof FormData ? data : data ? JSON.stringify(data) : undefined,
   });
+  if (r.ok && r.headers.get("content-type")?.startsWith("application/pdf")) return r.blob();
   const j = await r.json();
   if (!r.ok) throw Error(j.error || "Request failed");
   return j;
@@ -339,9 +340,55 @@ function photoList(value) {
 }
 
 function availableProductPhotos(product) {
-  return photoList(
-    product.catalog_approved ? product.published_image_urls : product.preview_image_urls,
-  ).filter((url) => /^https:\/\//i.test(url));
+  const safe = (url) => typeof url === "string" && /^https:\/\//i.test(url) ? url : "";
+  if (product.catalog_approved) {
+    const urls = photoList(product.published_image_urls).map(safe).filter(Boolean);
+    return { length: urls.length, url: async index => urls[index] };
+  }
+  const length = photoList(product.image_urls).length;
+  let urls = Array.isArray(product.preview_image_urls) ? product.preview_image_urls.map(safe) : [];
+  let expiry = Number(product.preview_expires_at) || 0;
+  let pending;
+  const refresh = () => {
+    if (!pending) pending = api("product_previews&" + new URLSearchParams({id:product.id}))
+      .then(data => { urls = data.urls.map(safe); expiry = data.expires_at; })
+      .finally(() => { pending = undefined; });
+    return pending;
+  };
+  return {
+    length,
+    async url(index, failedUrl) {
+      if (Date.now() >= expiry || !urls[index] || failedUrl === urls[index]) await refresh();
+      return urls[index];
+    },
+  };
+}
+
+const photoLoads = new WeakMap();
+function loadProductPhoto(image, photos, index) {
+  const load = {};
+  photoLoads.set(image, load);
+  const apply = async (failedUrl) => {
+    try {
+      const url = await photos.url(index, failedUrl);
+      if (photoLoads.get(image) !== load) return;
+      if (!url) throw Error("Missing photo link");
+      image.onerror = failedUrl ? unavailable : () => apply(url);
+      image.src = url;
+    } catch {
+      if (photoLoads.get(image) === load) unavailable();
+    }
+  };
+  function unavailable() {
+    image.onerror = null;
+    image.removeAttribute("src");
+    image.title = "Photo unavailable. Select the photo again to retry.";
+  }
+  image.title = "";
+  image.referrerPolicy = "no-referrer";
+  image.onerror = null;
+  image.removeAttribute("src");
+  apply();
 }
 
 function openProductPhotoViewer(urls, initialIndex, productName) {
@@ -357,7 +404,7 @@ function openProductPhotoViewer(urls, initialIndex, productName) {
   const next = element("button", "Next photo");
   let index = initialIndex;
   function update() {
-    image.src = urls[index];
+    loadProductPhoto(image, urls, index);
     image.alt = productName + ", photo " + (index + 1) + " of " + urls.length;
     counter.textContent = "Photo " + (index + 1) + " of " + urls.length;
     previous.disabled = urls.length < 2;
@@ -401,13 +448,13 @@ function renderProductPhoto(card, product) {
   main.append(photo);
   main.onclick = () => openProductPhotoViewer(urls, currentIndex, product.name);
   const strip = element("div", null, "product-gallery-thumbnails");
-  const thumbs = urls.map((url, index) => {
+  const thumbs = Array.from({length:urls.length}, (_, index) => {
     const thumbnailButton = element("button", null, "product-gallery-thumb");
     thumbnailButton.type = "button";
     thumbnailButton.title = "View photo " + (index + 1);
     thumbnailButton.setAttribute("aria-label", "View photo " + (index + 1) + " of " + urls.length);
     const thumbnail = element("img");
-    thumbnail.src = url;
+    loadProductPhoto(thumbnail, urls, index);
     thumbnail.alt = product.name + " photo " + (index + 1);
     thumbnail.loading = "lazy";
     thumbnail.referrerPolicy = "no-referrer";
@@ -418,7 +465,7 @@ function renderProductPhoto(card, product) {
   });
   function select(index) {
     currentIndex = index;
-    photo.src = urls[index];
+    loadProductPhoto(photo, urls, index);
     thumbs.forEach((thumb, i) => thumb.setAttribute("aria-pressed", String(i === index)));
     counter.textContent = "Photo " + (index + 1) + " of " + urls.length;
   }
@@ -448,18 +495,18 @@ function renderEditProductPhotos(product) {
     return;
   }
   const thumbs = element("div", null, "edit-product-photo-grid");
-  urls.forEach((url, i) => {
+  for (let i = 0; i < urls.length; i++) {
     const button = element("button", null, "edit-product-photo");
     button.type = "button";
     button.title = "Open existing photo " + (i + 1);
     const img = element("img");
-    img.src = url;
+    loadProductPhoto(img, urls, i);
     img.alt = product.name + ", current photo " + (i + 1);
     img.loading = "lazy";
     button.append(img);
     button.onclick = () => openProductPhotoViewer(urls, i, product.name);
     thumbs.append(button);
-  });
+  }
   container.append(thumbs, element("p", "These photos are already saved. Choosing new files will add photos, not replace the existing ones.", "muted"));
 }
 async function showProducts() {
@@ -706,13 +753,15 @@ async function loadOrderFormOptions() {
   fillSelect($("order-product"),(productData.products||[]).map(x=>({id:x.id,name:x.name})),"No product selected",chosenProduct);
 }
 async function showOrders() {
-  $("oc").textContent = "—";
-  const data = await api("orders");
-  const limited = data.orders.length >= 100;
-  $("oc").textContent = data.total ?? (limited ? "≥" + data.orders.length : data.orders.length);
-  $("orders-detail").textContent = data.total == null && limited ? "Latest orders returned" : "Recorded in Supabase";
+  await showroom.refresh();
+}
+
+async function showLegacyOrders(id) {
+  $("showroom-legacy").hidden = false;
+  $("showroom-legacy").open = true;
+  const data = await api("orders&"+new URLSearchParams({id}));
   $("orders-list").replaceChildren();
-  for (const order of data.orders) {
+  for (const order of data.orders.filter(order => order.id === id)) {
     const card = element("article",null,"item");
     card.append(element("h3",order.external_order_id || "Order "+order.id.slice(0,8)),pill(order.status),
       details([
@@ -752,8 +801,8 @@ async function showOrders() {
         try{
           const result=await api("confirm_order",{id:order.id,expected_updated_at:order.updated_at,confirm_details:true});
           $("status").textContent="Confirmed "+result.external_order_id+" in Supabase. Payments, receipts and notifications remain separate.";
-          await showOrders();
-        }catch(e){showError(e);await showOrders();}
+          await showOrders(); await showLegacyOrders(id);
+        }catch(e){showError(e);await showOrders(); await showLegacyOrders(id);}
         finally{confirmOrder.disabled=false;}
       };
       const cancelOrder = element("button","Cancel draft");
@@ -770,16 +819,16 @@ async function showOrders() {
         try{
           await api("cancel_order_draft",{id:order.id,expected_updated_at:order.updated_at,reason:reason.trim()});
           $("status").textContent="Draft cancelled in Supabase. No external sync was triggered.";
-          await showOrders();
-        }catch(e){showError(e);await showOrders();}
+          await showOrders(); await showLegacyOrders(id);
+        }catch(e){showError(e);await showOrders(); await showLegacyOrders(id);}
         finally{cancelOrder.disabled=false;}
       };
       card.append(confirmOrder,cancelOrder);
     }
     $("orders-list").append(card);
   }
-  if (!data.orders.length)
-    $("orders-list").append(element("p","No orders in Supabase. Historical orders remain in Airtable.","muted"));
+  if (!data.orders.some(order => order.id === id))
+    $("orders-list").append(element("p","This legacy order is outside the current legacy list.","muted"));
   await loadOrderFormOptions();
 }
 
@@ -818,6 +867,7 @@ $("order-draft-form").onsubmit=async (event)=>{
     resetOrderEditor();
     $("status").textContent="Draft order saved in Supabase. No payment, receipt, stock reservation or notification was triggered.";
     await showOrders();
+    $("showroom-legacy").open = false;
   } catch (e) {showError(e);}
   finally {save.disabled=false;}
 };
@@ -870,8 +920,8 @@ async function loadPaymentOrderOptions() {
   const data=await api("orders");
   const select=$("payment-order");
   const selected=select.value;
-  fillSelect(select,(data.orders||[]).filter(x=>x.status==="confirmed").map(x=>({
-    id:x.id,name:(x.external_order_id||x.id.slice(0,8))+" · "+(x.customer_name||"Customer")+" · "+money(x.total_price_kes)
+  fillSelect(select,(data.orders||[]).filter(x=>["confirmed","Received","In Production","Ready","Delivered"].includes(x.status)).map(x=>({
+    id:x.id,name:(x.external_order_id||x.id.slice(0,8))+" · "+(x.customer_name||"Customer")+" · "+money(x.total_payable_kes,"Total pending")
   })),"Choose confirmed order",selected);
 }
 $("payment-form").onsubmit=async event=>{
@@ -1267,11 +1317,11 @@ $("addproduct").onsubmit = async (event) => {
     photos.some(
       (photo) =>
         !["image/jpeg", "image/png", "image/webp"].includes(photo.type) ||
-        photo.size > 5242880 ||
+        photo.size > 4194304 ||
         photo.size < 10,
     )
   ) {
-    $("status").textContent = "Select JPG, PNG or WebP photos up to 5 MB each.";
+    $("status").textContent = "Select JPG, PNG or WebP photos up to 4 MB each.";
     return;
   }
   const payload = {
@@ -1327,3 +1377,5 @@ if (
   (await sb.auth.getSession()).data.session
 )
   refresh();
+
+const showroom = bindShowroom({ api, money, role: () => staffRole, showLegacyOrders });

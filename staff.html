@@ -586,7 +586,7 @@
                     <option value="made_to_order">Made to order</option>
                     <option value="unavailable">Unavailable</option></select
                   ><div id="existing-product-photos" class="existing-product-photos hide" aria-live="polite"></div><label for="pphotos"
-                    >Product photos (JPG, PNG or WebP, up to 5 MB each)</label
+                    >Product photos (JPG, PNG or WebP, up to 4 MB each)</label
                   ><input
                     id="pphotos"
                     type="file"
@@ -634,8 +634,38 @@
               </div>
             </section>
             <section class="panel tab hide" id="orders">
-              <h2>Orders and balances</h2>
-              <p class="muted">Create, review and confirm orders in Supabase. Confirmation requires a saved customer, positive agreed price and product or detailed furniture requirements. Payment verification, receipts, stock reservations and external automations remain disabled.</p>
+              <div class="showroom-heading">
+                <h2>Orders</h2>
+                <button type="button" class="primary" id="showroom-new">New Order</button>
+              </div>
+              <div class="showroom-tabs" role="group" aria-label="Order views">
+                <button type="button" data-order-view="all" aria-pressed="true">All Orders</button>
+                <button type="button" data-order-view="fabric" aria-pressed="false">Fabric to Buy</button>
+                <button type="button" data-order-view="production" aria-pressed="false">In Production</button>
+                <button type="button" data-order-view="ready" aria-pressed="false">Ready</button>
+                <button type="button" data-order-view="receipts" aria-pressed="false">Receipts</button>
+              </div>
+              <div class="showroom-filters">
+                <label>Search <input type="search" id="showroom-search" placeholder="Order number, customer or product"></label>
+                <label id="showroom-type-label">Sales type <select id="showroom-type"></select></label>
+                <label id="showroom-status-label">Status <select id="showroom-status"></select></label>
+              </div>
+              <div id="showroom-results" aria-live="polite"></div>
+              <div class="showroom-pagination" id="showroom-pagination" hidden>
+                <button id="showroom-prev" type="button">Previous</button>
+                <span id="showroom-page"></span>
+                <button id="showroom-next" type="button">Next</button>
+              </div>
+              <dialog id="showroom-dialog" aria-labelledby="showroom-dialog-title">
+                <div class="showroom-heading">
+                  <h2 id="showroom-dialog-title">New Order</h2>
+                  <button type="button" id="showroom-close">Close</button>
+                </div>
+                <p id="showroom-message" role="status"></p>
+                <div id="showroom-editor"></div>
+              </dialog>
+              <details class="showroom-legacy" id="showroom-legacy" hidden>
+                <summary>Legacy order drafts</summary>
               <form id="order-draft-form" class="ops-form">
                 <h3 id="order-form-title">Create order draft</h3>
                 <label for="order-customer">Customer</label>
@@ -653,6 +683,7 @@
               </form>
               <h3>Saved orders</h3>
               <div id="orders-list"></div>
+              </details>
             </section>
             <section class="panel tab hide" id="customers_leads">
               <div class="ops-section-head"><h2>Customers & Leads</h2><span class="ops-section-label">Supabase live view</span></div>

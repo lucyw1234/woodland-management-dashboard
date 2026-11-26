@@ -1,3 +1,4 @@
+import { showroom } from "./showroom.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 import postgres from "npm:postgres@3.4.7";
 const BASE=Deno.env.get("SUPABASE_URL")||"";
@@ -5,9 +6,12 @@ const PUB=Deno.env.get("SUPABASE_PUBLISHABLE_KEY")||Deno.env.get("SUPABASE_ANON_
 const CONNECTION=Deno.env.get("SUPABASE_DB_URL")||"";
 const sql=CONNECTION?postgres(CONNECTION,{prepare:false,max:1,idle_timeout:10}):null;
 const html="<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Woodland Management</title><style>body{font:15px system-ui;background:#f3f6f3;color:#18362a;margin:0}main{max-width:1100px;margin:auto;padding:24px}.panel{padding:20px;background:white;border:1px solid #dbe3de;border-radius:12px;margin:14px 0}.top{display:flex;justify-content:space-between;align-items:center}h1{font-size:24px}button{cursor:pointer;border:1px solid #b9c9be;background:#fff;border-radius:8px;padding:10px 14px;margin:4px;color:#18362a}button.on,button.primary{background:#205c44;color:#fff}input,select,textarea{display:block;width:100%;box-sizing:border-box;margin:9px 0;padding:11px;border:1px solid #c0ccc2;border-radius:8px;font:inherit}.hide{display:none}.muted{font-size:13px;color:#64766c}.alert{background:#fff5df;padding:12px;border-radius:8px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.item{border:1px solid #e1e8e3;border-radius:10px;padding:13px;margin:8px 0}.msg{border-left:3px solid #46735f;padding:10px;margin:7px 0;white-space:pre-wrap}.counts{display:flex;gap:20px}.counts b{font-size:30px}@media(max-width:700px){.grid{grid-template-columns:1fr}.top{display:block}}</style></head><body><main><div class=\"top\"><div><h1>Woodland Management</h1><div class=\"muted\">Private staff dashboard • Phase 1</div></div><button id=\"logout\" class=\"hide\">Sign out</button></div><section id=\"login\" class=\"panel\"><h2>Staff sign in</h2><p class=\"muted\">Access is limited to authorised Woodland staff accounts.</p><input id=\"email\" type=\"email\" placeholder=\"Email\"><input id=\"password\" type=\"password\" placeholder=\"Password\"><button id=\"signin\" class=\"primary\">Sign in</button><button id=\"register\" type=\"button\">Create staff login</button><p class=\"muted\">Use your approved staff email and create your own password (at least 12 characters). You may be asked to verify your email before signing in.</p><p id=\"authmsg\"></p></section><section id=\"app\" class=\"hide\"><p class=\"alert\">Customer-facing AI and WhatsApp replies remain off. Messages composed here are saved as drafts, not sent.</p><nav><button class=\"on\" data-tab=\"overview\">Overview</button><button data-tab=\"handoffs\">Needs attention</button><button data-tab=\"products\">Products</button></nav><section class=\"panel tab\" id=\"overview\"><h2>Business overview</h2><div class=\"counts\"><p>Products<br><b id=\"pc\">0</b></p><p>Leads<br><b id=\"lc\">0</b></p><p>Open handoffs<br><b id=\"hc\">0</b></p></div></section><section class=\"panel tab hide\" id=\"handoffs\"><h2>Needs attention</h2><div class=\"grid\"><div id=\"handofflist\"></div><div><h3 id=\"chatname\">Select a customer</h3><div id=\"messages\"></div><div id=\"replybox\" class=\"hide\"><textarea id=\"reply\" placeholder=\"Draft a reply\"></textarea><button id=\"draft\">Save draft, do not send</button></div></div></div></section><section class=\"panel tab hide\" id=\"products\"><h2>Product catalogue</h2><div class=\"grid\"><div id=\"productlist\"></div><form id=\"addproduct\"><h3>Add draft product</h3><input id=\"pname\" required placeholder=\"Product name\"><input id=\"pcategory\" placeholder=\"Category\"><textarea id=\"pdescription\" placeholder=\"Description\"></textarea><input id=\"pprice\" type=\"number\" min=\"0\" step=\".01\" placeholder=\"Starting price KES (optional)\"><select id=\"pavail\"><option value=\"unverified\">Not verified</option><option value=\"available\">Available</option><option value=\"made_to_order\">Made to order</option><option value=\"unavailable\">Unavailable</option></select><label>Product photos (JPG, PNG or WebP, up to 5 MB each)</label><input id=\"pphotos\" type=\"file\" accept=\"image/jpeg,image/png,image/webp\" multiple><button class=\"primary\">Save product draft</button><p class=\"muted\">Product stays invisible to AI until reviewed and approved. Image uploads are not yet configured.</p></form></div></section><p id=\"status\"></p></section></main><script type=\"module\">import{createClient}from'https://esm.sh/@supabase/supabase-js@2.57.0';const config=__PUBLIC_CONFIG__,sb=createClient(config.url,config.key),$=id=>document.getElementById(id);let current=null,staffRole='',editingProductId=null;function label(t){const e=document.createElement('p');e.textContent=t;return e}async function api(action,data){const {data:{session}}=await sb.auth.getSession();if(!session)throw Error('Sign in first');const u=new URL(location.href);const chunks=action.split('&');u.searchParams.set('action',chunks[0]);if(chunks.length>1){const kv=chunks[1].split('=');u.searchParams.set(kv[0],decodeURIComponent(kv[1]||''))}const r=await fetch(u,{method:data?'POST':'GET',headers:{'Authorization':'Bearer '+session.access_token,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});const j=await r.json();if(!r.ok)throw Error(j.error||'Request failed');return j}async function uploadPhoto(productId,file){const {data:{session}}=await sb.auth.getSession();if(!session)throw Error('Sign in required');const form=new FormData();form.append('product_id',productId);form.append('photo',file);const u=new URL(location.href);u.searchParams.set('action','upload_photo');const r=await fetch(u,{method:'POST',headers:{Authorization:'Bearer '+session.access_token},body:form});const j=await r.json();if(!r.ok)throw Error(j.error||'Photo upload failed');return j}async function refresh(){try{const d=await api('overview');staffRole=d.role||'';$('pc').textContent=d.products;$('lc').textContent=d.leads;$('hc').textContent=d.handoffs;$('login').classList.add('hide');$('app').classList.remove('hide');$('logout').classList.remove('hide');await Promise.all([showHandoffs(),showProducts()])}catch(e){$('authmsg').textContent=e.message}}async function showHandoffs(){const d=await api('handoffs');$('handofflist').replaceChildren();for(const h of d.handoffs){const e=document.createElement('div');e.className='item';e.append(label((h.customer_name||'Customer')+' • '+h.control_state),label(h.reason));const b=document.createElement('button');b.textContent='Open';b.onclick=()=>conversation(h);e.append(b);$('handofflist').append(e)}if(!d.handoffs.length)$('handofflist').append(label('No pending handoffs'))}async function conversation(h){current=h;const d=await api('conversation&id='+encodeURIComponent(h.conversation_id));$('chatname').textContent=h.customer_name||'Customer';$('messages').replaceChildren();for(const m of d.messages){const e=document.createElement('div');e.className='msg';e.textContent=m.direction+': '+(m.message_text||'');$('messages').append(e)}for(const m of d.drafts){$('messages').append(label('DRAFT (unsent): '+m.body))}if(h.control_state!=='human_handling'){const b=document.createElement('button');b.className='primary';b.textContent='Take over';b.onclick=async()=>{await api('takeover',{conversation_id:h.conversation_id});$('status').textContent='Human takeover saved. AI paused.';await conversation({...h,control_state:'human_handling'});await showHandoffs()};$('messages').prepend(b)}$('replybox').classList.remove('hide')}async function showProducts(){const d=await api('products');$('productlist').replaceChildren();for(const p of d.products){const e=document.createElement('div');e.className='item';e.append(label(p.name),label((p.catalog_approved?'Approved':'Draft')+' • '+p.availability+' • '+(p.image_urls||[]).length+' photo(s)'));if(!p.catalog_approved&&staffRole==='owner'){const a=document.createElement('button');a.textContent='Approve for AI';a.onclick=async()=>{if(!confirm('Approve this product, price and photographs for customer-facing AI use?'))return;try{await api('approve_product',{product_id:p.id});$('status').textContent='Product approved';await showProducts()}catch(x){$('status').textContent=x.message}};e.append(a)}const edit=document.createElement('button');edit.textContent='Edit';edit.onclick=()=>{editingProductId=p.id;$('pname').value=p.name;$('pcategory').value=p.category||'';$('pdescription').value=p.description||'';$('pprice').value=p.starting_price_kes||'';$('pavail').value=p.availability;$('status').textContent='Editing '+p.name+'. Saving changes will require fresh approval.';window.scrollTo({top:0,behavior:'smooth'})};e.append(edit);$('productlist').append(e)}if(!d.products.length)$('productlist').append(label('No products yet'))}document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.remove('on'));b.classList.add('on');document.querySelectorAll('.tab').forEach(x=>x.classList.add('hide'));$(b.dataset.tab).classList.remove('hide')});$('signin').onclick=async()=>{const {error}=await sb.auth.signInWithPassword({email:$('email').value,password:$('password').value});if(error){$('authmsg').textContent=error.message;return}await refresh()};$('register').onclick=async()=>{const email=$('email').value.trim().toLowerCase(),password=$('password').value;if(!email||password.length<12){$('authmsg').textContent='Enter your approved staff email and a password of at least 12 characters.';return}const {error}=await sb.auth.signUp({email,password,options:{emailRedirectTo:location.origin}});$('authmsg').textContent=error?error.message:'Registration requested. Check your email for a verification link, then return here and sign in. If you already have an account, use Sign in.'};$('logout').onclick=async()=>{await sb.auth.signOut();location.reload()};$('draft').onclick=async()=>{if(!current)return;try{await api('save_draft',{conversation_id:current.conversation_id,body:$('reply').value});$('reply').value='';$('status').textContent='Saved as draft, not sent';await conversation(current)}catch(e){$('status').textContent=e.message}};$('addproduct').onsubmit=async e=>{e.preventDefault();try{const photos=Array.from($('pphotos').files);const payload={name:$('pname').value,category:$('pcategory').value,description:$('pdescription').value,starting_price_kes:$('pprice').value||null,availability:$('pavail').value};if(editingProductId)payload.product_id=editingProductId;const saved=await api(editingProductId?'update_product':'create_product',payload);for(const photo of photos)await uploadPhoto(saved.id,photo);editingProductId=null;e.target.reset();$('status').textContent='Saved product draft with '+photos.length+' new photo(s). Review required before AI visibility.';await refresh()}catch(e){$('status').textContent=e.message}};if((await sb.auth.getSession()).data.session)refresh();</script></body></html>";
-const reply=(o,s=200)=>Response.json(o,{status:s,headers:{"Cache-Control":"no-store"}});
-async function query(q,params=[]){return await sql.unsafe(q,params);}
-function photoList(value) {
+const reply=(o: unknown,s=200)=>Response.json(o,{status:s,headers:{"Cache-Control":"no-store"}});
+async function query(q: string,params: (string | number | boolean | null | undefined)[]=[]){
+  if (!sql) throw Error("Dashboard database unavailable");
+  return await sql.unsafe(q,params.map(value=>value ?? null));
+}
+function photoList(value: unknown): string[] {
   if (typeof value === "string") {
     try { value = JSON.parse(value); } catch { return []; }
   }
@@ -16,41 +20,58 @@ function photoList(value) {
     : [];
 }
 
-async function cataloguePhotos(rows) {
-  const products = rows.map(row => ({
-    ...row,
-    image_urls: photoList(row.image_urls),
-    published_image_urls: row.catalog_approved ? photoList(row.published_image_urls) : [],
-    preview_image_urls: [],
-  }));
-  const draftPaths = new Map();
-  for (const product of products) {
-    if (product.catalog_approved) continue;
-    for (const path of product.image_urls) {
-      if (path.startsWith(product.id + "/") && !/[\\?#]/.test(path) &&
-          !path.split("/").some(segment => !segment || segment === "." || segment === "..")) {
-        draftPaths.set(path, product);
-      }
+function validProductPhoto(id: string, path: string) {
+  return path.startsWith(id + "/") && !/[\\?#]/.test(path) &&
+    !path.split("/").some(segment => !segment || segment === "." || segment === "..");
+}
+
+async function signProductPhotos(paths: string[]) {
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!key) throw Error("Storage configuration unavailable");
+  const service = createClient(BASE, key, {auth:{persistSession:false,autoRefreshToken:false}});
+  const storage = service.storage.from("woodland-product-photos");
+  const signed = new Map<string,string>();
+  for(let start=0;start<paths.length;start+=50) {
+    const batch=paths.slice(start,start+50);
+    const {data,error}=await storage.createSignedUrls(batch,600);
+    if(error) throw error;
+    for(const result of data || []) {
+      if(result.signedUrl && result.path) signed.set(result.path,result.signedUrl);
     }
   }
-  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!key || !draftPaths.size) return products;
-  const service = createClient(BASE, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  return signed;
+}
+
+async function cataloguePhotos(rows: Record<string, any>[]) {
+  const products = rows.map(row => ({
+    ...row,
+    id: row.id,
+    catalog_approved: row.catalog_approved,
+    image_urls: photoList(row.image_urls),
+    published_image_urls: row.catalog_approved ? photoList(row.published_image_urls) : [],
+    preview_image_urls: [] as string[],
+    preview_expires_at: 0,
+  }));
+  const paths = products.flatMap(product => product.catalog_approved ? [] :
+    product.image_urls.filter(path => validProductPhoto(product.id, path)));
+  if (!paths.length) return products;
   try {
-    const { data } = await service.storage.from("woodland-product-photos")
-      .createSignedUrls([...draftPaths.keys()], 600);
-    for (const result of data || []) {
-      if (result.signedUrl) draftPaths.get(result.path)?.preview_image_urls.push(result.signedUrl);
+    const signed = await signProductPhotos(paths);
+    for (const product of products) {
+      if (!product.catalog_approved) {
+        product.preview_image_urls = product.image_urls.map(path => signed.get(path) || "");
+        product.preview_expires_at = Date.now() + 540000;
+      }
     }
   } catch {
-    // Keep the catalogue available if private photo signing is temporarily unavailable.
+    console.warn("Woodland draft photo batch signing unavailable");
   }
   return products;
 }
 
 Deno.serve(async(req)=>{
   try {
-    const u=new URL(req.url),action=u.searchParams.get("action");
+    const u=new URL(req.url),action=u.searchParams.get("action") || "";
     if(req.method==="GET"&&!action){
       return Response.redirect("https://woodland-management-dashboard.vercel.app/",302);
     }
@@ -68,6 +89,7 @@ Deno.serve(async(req)=>{
     }
     if(!staff.length)return reply({error:"Account not authorised for Woodland staff access"},403);
     const me=staff[0];
+    if(action?.startsWith("showroom_")) return await showroom(req,u,action,{id:me.id,role:me.role},query,reply,BASE);
     if(req.method==="GET"&&action==="overview"){
       const x=await query("select (select count(*) from woodland.products)::int products,(select count(*) from woodland.leads)::int leads,(select count(*) from woodland.handoff_requests where request_status in ('pending','acknowledged'))::int handoffs");
       return reply({...x[0],role:me.role});
@@ -76,17 +98,64 @@ Deno.serve(async(req)=>{
       const rows=await query("select h.id handoff_id,c.id conversation_id,l.customer_name,c.whatsapp_jid,c.control_state,h.reason,h.assigned_to,h.created_at from woodland.handoff_requests h join woodland.conversations c on c.id=h.conversation_id join woodland.leads l on l.id=c.lead_id where h.request_status in ('pending','acknowledged') order by h.created_at desc limit 60");
       return reply({handoffs:rows});
     }
+    if(req.method==="GET"&&action==="product_previews"){
+      const id=u.searchParams.get("id") || "";
+      if(!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id))return reply({error:"Invalid product"},400);
+      const [product]=await query("select image_urls,catalog_approved from woodland.products where id=$1",[id]);
+      if(!product)return reply({error:"Product not found"},404);
+      if(product.catalog_approved)return reply({error:"Refresh Products for the published gallery"},409);
+      const refs=photoList(product.image_urls);
+      try {
+        const signed=await signProductPhotos(refs.filter(path=>validProductPhoto(id,path)));
+        return reply({urls:refs.map(path=>signed.get(path)||""),expires_at:Date.now()+540000});
+      } catch {
+        return reply({error:"Private photo previews are temporarily unavailable"},503);
+      }
+    }
     if(req.method==="GET"&&action==="products"){
       const rows=await query("select id,name,category,description,starting_price_kes,availability,image_urls,published_image_urls,catalog_approved,ai_visible from woodland.products order by updated_at desc limit 100");
       return reply({products:await cataloguePhotos(rows)});
     }
     if(req.method==="GET"&&action==="ready_mades"){
-      const rows=await query("select id,airtable_record_id,name,colour,status,selling_price_kes,date_added,date_sold from woodland.ready_mades order by updated_at desc limit 100");
+      const rows=await query("select id,item_code,airtable_record_id,name,colour,status,selling_price_kes,date_added,date_sold,reservation_reference,source,updated_at from woodland.ready_mades order by updated_at desc limit 100");
       return reply({ready_mades:rows});
     }
     if(req.method==="GET"&&action==="orders"){
-      const rows=await query("select o.id,o.external_order_id,o.status,o.created_at,o.delivery_date, b.total_price_kes,b.verified_payments_kes,b.balance_kes,b.pending_payment_records from woodland.orders o join woodland.verified_order_balances b on b.order_id=o.id order by o.created_at desc limit 100");
+      const id=u.searchParams.get("id");
+      if(id && !/^[0-9a-f-]{36}$/i.test(id))return reply({error:"Invalid order"},400);
+      const rows=await query("select o.id,o.customer_id,c.full_name customer_name,o.lead_id,o.product_id,o.external_order_id,o.status,o.created_at,o.updated_at::text as updated_at,o.delivery_date,o.customer_specifications,o.confirmed_at,o.confirmed_by,o.cancelled_at,o.cancellation_reason, b.total_price_kes,b.verified_payments_kes,b.balance_kes,b.pending_payment_records,b.total_payable_kes,b.customer_transport_kes from woodland.orders o join woodland.verified_order_balances b on b.order_id=o.id left join woodland.customers c on c.id=o.customer_id where ($1::uuid is null or o.id=$1::uuid) order by o.created_at desc limit 100",[id]);
       return reply({orders:rows});
+    }
+    // Operational screens show current authoritative Supabase records only.
+    // Historical Airtable data remains outside this API until reconciliation and cutover.
+    if(req.method==="GET"&&action==="customers_leads"){
+      const [leads,customers]=await Promise.all([
+        query("select id,customer_name,phone_e164,stage,source,assigned_to,first_message,created_at,updated_at from woodland.leads order by updated_at desc limit 100"),
+        query("select id,full_name,phone,email,notes,source,created_at,updated_at::text as updated_at from woodland.customers order by updated_at desc limit 100")
+      ]);
+      return reply({records:leads,customers,scope:"supabase_live",historical_migrated:false,mode:"customer_edit_leads_read_only"});
+    }
+    if(req.method==="GET"&&action==="payments_receipts"){
+      if(!["owner","manager","accounts"].includes(me.role))return reply({error:"Financial records require an authorized finance or manager role"},403);
+      const payments=await query("select p.id,p.order_id,o.external_order_id,p.external_payment_reference,p.payment_method,p.amount_kes,p.payment_date,p.verification_status,p.verified_at,p.notes,p.created_at from woodland.order_payments p left join woodland.orders o on o.id=p.order_id order by p.created_at desc limit 100");
+      const receipts=await query("select r.id,r.order_id,o.external_order_id,r.receipt_number,r.status,r.document_url,r.document_provider,r.generated_at,r.created_at from woodland.receipts r left join woodland.orders o on o.id=r.order_id order by r.created_at desc limit 100");
+      return reply({payments,receipts,scope:"supabase_live",historical_migrated:false,mode:"read_only"});
+    }
+    if(req.method==="GET"&&action==="production"){
+      const rows=await query("select s.id,s.order_id,o.external_order_id,s.step_name,s.sort_order,s.status,s.target_date,s.completed_at,s.notes,s.updated_at from woodland.production_steps s left join woodland.orders o on o.id=s.order_id order by s.updated_at desc limit 100");
+      return reply({records:rows,scope:"supabase_live",historical_migrated:false,mode:"read_only"});
+    }
+    if(req.method==="GET"&&action==="fundi_management"){
+      if(!["owner","manager","production"].includes(me.role))return reply({error:"Fundi assignments require an authorized manager or production role"},403);
+      const rows=await query("select f.id,f.order_id,o.external_order_id,f.worker_name,f.role,f.status,f.notes,f.created_at from woodland.fundi_assignments f left join woodland.orders o on o.id=f.order_id order by f.created_at desc limit 100");
+      return reply({records:rows,scope:"supabase_live",historical_migrated:false,mode:"read_only",finance_fields_restricted:true});
+    }
+    if(req.method==="GET"&&action==="deliveries"){
+      const orders=await query("select o.id,o.external_order_id,o.status,o.delivery_date,o.created_at from woodland.orders o where o.delivery_date is not null order by o.delivery_date asc limit 100");
+      return reply({records:orders,scope:"orders_delivery_date_only",mode:"read_only",delivery_jobs_configured:false,historical_migrated:false});
+    }
+    if(req.method==="GET"&&action==="materials_inventory"){
+      return reply({records:[],mode:"not_configured",historical_migrated:false,reason:"Material master, approved recipe versions and stock-movement ledger require verified opening stock and units. No operational Supabase materials tables exist yet."});
     }
     if(req.method==="GET"&&action==="workflow_status"){
       const rows=await query("select status,count(*)::int as total from woodland.business_events group by status order by status");
@@ -144,28 +213,167 @@ Deno.serve(async(req)=>{
         if(!rows.length)return reply({error:"Take over the conversation first"},409);
         return reply({ok:true});
       }
+      // Finance: all customer-reported payments enter as pending and never alter balances until verified.
+      if(["submit_payment","review_payment","request_receipt"].includes(action)){
+        if(!["owner","manager","accounts"].includes(me.role))return reply({error:"Finance role required"},403);
+        const uuid=(v: unknown)=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+        if(action==="submit_payment"){
+          if(!uuid(b.order_id))return reply({error:"Select a confirmed order"},400);
+          const ref=typeof b.reference==="string"?b.reference.trim():"";
+          const method=typeof b.method==="string"?b.method.trim():"";
+          const amount=Number(b.amount_kes);
+          const amountCents=Math.round(amount*100);
+          const notes=typeof b.notes==="string"?b.notes.trim():"";
+          if(ref.length<5||ref.length>160)return reply({error:"Payment reference must be 5 to 160 characters"},400);
+          if(!["M-Pesa","Bank transfer","Cash","Card","Other"].includes(method))return reply({error:"Choose a payment method"},400);
+          if(!Number.isFinite(amount)||amount<=0||!Number.isSafeInteger(amountCents)||Math.abs(amountCents/100-amount)>0.000001)return reply({error:"Enter a valid payment amount"},400);
+          if(notes.length>1000)return reply({error:"Payment notes too long"},400);
+          if(typeof b.payment_date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(b.payment_date))return reply({error:"Select the payment date"},400);
+          const rows=await query("with eligible as (select id from woodland.orders where id=$1::uuid and (status='confirmed' or (sales_type is not null and status in ('Received','In Production','Ready','Delivered'))) for update), inserted as (insert into woodland.order_payments(order_id,external_payment_reference,payment_method,amount_kes,payment_date,verification_status,notes) select id,$2,$3,$4::numeric,($5::date::timestamp at time zone 'Africa/Nairobi'),'pending',$6 from eligible on conflict(external_payment_reference) do nothing returning id,order_id,verification_status), audit as (insert into woodland.payment_action_audit(payment_id,order_id,action,staff_id) select id,order_id,'submitted',$7::uuid from inserted returning id) select inserted.id,inserted.verification_status from inserted join audit on true",[b.order_id,ref,method,(amountCents/100).toFixed(2),b.payment_date,notes||null,me.id]);
+          if(!rows.length)return reply({error:"This order is ineligible or the payment reference already exists."},409);
+          return reply({ok:true,...rows[0],external_sync:"disabled",receipt_issued:false});
+        }
+        if(action==="review_payment"){
+          if(!uuid(b.payment_id))return reply({error:"Invalid payment"},400);
+          if(!["owner","accounts"].includes(me.role))return reply({error:"Only owner or Accounts can verify or reject a payment"},403);
+          const decision=String(b.decision||"");
+          if(!["verified","rejected"].includes(decision))return reply({error:"Choose verify or reject"},400);
+          if(b.review_confirmed!==true)return reply({error:"Confirm that the payment evidence was checked"},400);
+          const reason=typeof b.reason==="string"?b.reason.trim():"";
+          if(reason.length<5||reason.length>500)return reply({error:"Record the verification evidence or rejection reason (5-500 characters)"},400);
+          const rows=await query("with changed as (update woodland.order_payments set verification_status=$2,verified_by=case when $2='verified' then $3::uuid else null end,verified_at=case when $2='verified' then now() else null end,notes=left(concat_ws(E'\\n',notes,'Review: '||$4),1000) where id=$1::uuid and verification_status='pending' returning id,order_id,verification_status),audit as (insert into woodland.payment_action_audit(payment_id,order_id,action,staff_id,reason) select id,order_id,$2,$3::uuid,$4 from changed returning id) select changed.id,changed.verification_status from changed join audit on true",[b.payment_id,decision,me.id,reason]);
+          if(!rows.length)return reply({error:"Payment is not pending or was already reviewed. Refresh the list."},409);
+          return reply({ok:true,...rows[0],external_sync:"disabled",receipt_issued:false});
+        }
+        if(action==="request_receipt"){
+          if(!uuid(b.payment_id))return reply({error:"Invalid payment"},400);
+          if(!["owner","accounts"].includes(me.role))return reply({error:"Only owner or Accounts can request a receipt"},403);
+          const rows=await query("with inserted as (insert into woodland.receipts(order_id,payment_id,receipt_request_key,status) select order_id,id,'payment:'||id::text,'draft' from woodland.order_payments p where id=$1::uuid and verification_status='verified' and not exists(select 1 from woodland.receipts r where r.payment_id=p.id) on conflict(receipt_request_key) do nothing returning id,order_id,payment_id,status),audit as (insert into woodland.payment_action_audit(payment_id,order_id,action,staff_id) select payment_id,order_id,'receipt_requested',$2::uuid from inserted returning id) select inserted.id,inserted.status from inserted join audit on true",[b.payment_id,me.id]);
+          if(!rows.length)return reply({error:"Receipt already requested or payment is not verified."},409);
+          return reply({ok:true,...rows[0],document_generated:false,customer_notified:false});
+        }
+      }
+      if(action==="confirm_order" || action==="cancel_order_draft"){
+        if(!["owner","manager"].includes(me.role))return reply({error:"Order confirmation and cancellation require an owner or manager"},403);
+        if(typeof b.id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(b.id))
+          return reply({error:"Invalid order"},400);
+        if(typeof b.expected_updated_at!=="string" || !b.expected_updated_at)
+          return reply({error:"Refresh the order before continuing"},409);
+        const cancel=action==="cancel_order_draft";
+        if(cancel){
+          const reason=typeof b.reason==="string"?b.reason.trim():"";
+          if(reason.length<5 || reason.length>400)return reply({error:"Explain why this draft is being cancelled (5-400 characters)"},400);
+          const rows=await query("with changed as (update woodland.orders set status='cancelled',cancelled_at=now(),cancelled_by=$3::uuid,cancellation_reason=$4,updated_at=now() where id=$1::uuid and updated_at=$2::timestamptz and status='draft' and sales_type is null and not exists(select 1 from woodland.order_payments p where p.order_id=$1::uuid) and not exists(select 1 from woodland.production_steps s where s.order_id=$1::uuid) returning id,status,updated_at), audited as (insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id,details) select 'order',id,'draft_cancelled',$3::uuid,jsonb_build_object('reason',$4) from changed returning id) select changed.id,changed.status,changed.updated_at from changed join audited on true",[b.id,b.expected_updated_at,me.id,reason]);
+          if(!rows.length)return reply({error:"Draft changed elsewhere, is not editable, or has linked financial/production records. Refresh the order."},409);
+          return reply({ok:true,...rows[0],external_sync:"disabled"});
+        }
+        if(b.confirm_details!==true)return reply({error:"Review the customer, agreed amount and furniture requirements before confirming"},400);
+        // A confirmed order represents staff-approved commercial data, not verified payment.
+        // Exclude any order with payment or production records from initial transition.
+        const rows=await query("with changed as (update woodland.orders o set status='confirmed',external_order_id=coalesce(o.external_order_id,'WDL-'||to_char(now() at time zone 'Africa/Nairobi','YYYY')||'-'||lpad(nextval('woodland.order_number_seq'::regclass)::text,6,'0')),confirmed_at=now(),confirmed_by=$3::uuid,updated_at=now() where o.id=$1::uuid and o.updated_at::text=$2::text and o.status='draft' and o.sales_type is null and o.customer_id is not null and exists(select 1 from woodland.customers c where c.id=o.customer_id) and o.quoted_total_kes>0 and (o.product_id is not null or length(trim(coalesce(o.customer_specifications->>'notes','')))>=10) and not exists(select 1 from woodland.order_payments p where p.order_id=o.id) and not exists(select 1 from woodland.production_steps s where s.order_id=o.id) returning o.id,o.status,o.external_order_id,o.updated_at), audited as (insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id,details) select 'order',id,'confirmed',$3::uuid,jsonb_build_object('order_number',external_order_id) from changed returning id) select changed.id,changed.status,changed.external_order_id,changed.updated_at from changed join audited on true",[b.id,b.expected_updated_at,me.id]);
+        if(!rows.length){
+          const d=await query("select status,updated_at::text as version,customer_id,product_id,quoted_total_kes,customer_specifications,exists(select 1 from woodland.customers c where c.id=o.customer_id) as customer_exists,exists(select 1 from woodland.order_payments p where p.order_id=o.id) as has_payments,exists(select 1 from woodland.production_steps p where p.order_id=o.id) as has_production from woodland.orders o where id=$1::uuid",[b.id]);
+          if(!d.length)return reply({error:"Order not found. Refresh Orders."},404);
+          const v=d[0];
+          if(v.status!=="draft")return reply({error:"This order is now "+v.status+". Refresh Orders."},409);
+          if(String(v.version)!==b.expected_updated_at)return reply({error:"Order version changed. Refresh Orders before confirming.",detail:"version_conflict"},409);
+          if(!v.customer_id||!v.customer_exists)return reply({error:"The linked customer is missing. Edit the order and select a saved customer."},409);
+          if(!(Number(v.quoted_total_kes)>0))return reply({error:"Agreed price must be greater than zero."},409);
+          if(!v.product_id&&String(v.customer_specifications?.notes||"").trim().length<10)return reply({error:"Select a product or enter meaningful furniture requirements."},409);
+          if(v.has_payments||v.has_production)return reply({error:"This draft has linked payment or production records and needs manager review."},409);
+          return reply({error:"Order validation passed, but the status transition failed. Report diagnostic code ORDER-CONFIRM-UNEXPECTED; do not create a second order.",detail:"unexpected_transition"},409);
+        }
+        return reply({ok:true,...rows[0],external_sync:"disabled",payment_verified:false,stock_reserved:false});
+      }
+      // Customer and draft-order operations are isolated from existing WhatsApp leads,
+      // payment verification, automation events and the Ready Mades workflow.
+      if(["create_customer","update_customer","create_order_draft","update_order_draft"].includes(action)){
+        if(!["owner","manager"].includes(me.role))return reply({error:"Only an owner or manager can edit customers and order drafts"},403);
+        const isCustomer=action.endsWith("customer");
+        const isUpdate=action.startsWith("update");
+        const uuid=(v: unknown)=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+        if(isUpdate&&(!uuid(b.id)||typeof b.expected_updated_at!=="string"||!b.expected_updated_at))
+          return reply({error:"Refresh the record before editing"},409);
+        if(isCustomer){
+          const name=typeof b.full_name==="string"?b.full_name.trim():"";
+          const phone=typeof b.phone==="string"?b.phone.trim():"";
+          const email=typeof b.email==="string"?b.email.trim().toLowerCase():"";
+          const notes=typeof b.notes==="string"?b.notes.trim():"";
+          if(name.length<2||name.length>180)return reply({error:"Customer name must be 2-180 characters"},400);
+          if(phone.length>40||email.length>200||notes.length>2000)return reply({error:"Customer field too long"},400);
+          if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return reply({error:"Invalid email"},400);
+          const q=isUpdate
+            ?"with changed as (update woodland.customers set full_name=$2,phone=$3,email=$4,notes=$5,updated_at=now() where id=$1::uuid and updated_at=$6::timestamptz returning id,updated_at),audit as (insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id) select 'customer',id,'updated',$7::uuid from changed returning id) select changed.id,changed.updated_at from changed join audit on true"
+            :"with changed as (insert into woodland.customers(full_name,phone,email,notes,source,created_by) values($1,$2,$3,$4,'dashboard',$5::uuid) returning id,updated_at),audit as (insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id) select 'customer',id,'created',$5::uuid from changed returning id) select changed.id,changed.updated_at from changed join audit on true";
+          const params=isUpdate?[b.id,name,phone||null,email||null,notes||null,b.expected_updated_at,me.id]:[name,phone||null,email||null,notes||null,me.id];
+          const rows=await query(q,params);
+          if(!rows.length)return reply({error:"Customer changed elsewhere. Refresh before retrying."},409);
+          return reply({ok:true,...rows[0],external_sync:"disabled"});
+        }
+        const customerId=typeof b.customer_id==="string"&&uuid(b.customer_id)?b.customer_id:null;
+        if(!customerId)return reply({error:"Select a saved customer"},400);
+        const productId=typeof b.product_id==="string"&&uuid(b.product_id)?b.product_id:null;
+        if(b.product_id&&!productId)return reply({error:"Invalid product"},400);
+        const total=b.quoted_total_kes===null||b.quoted_total_kes===undefined||b.quoted_total_kes===""?null:Number(b.quoted_total_kes);
+        if(total!==null&&(!Number.isFinite(total)||total<0||Math.round(total*100)!==total*100))return reply({error:"Enter a valid non-negative draft price in KES"},400);
+        const specification=typeof b.specification==="string"?b.specification.trim():"";
+        if(specification.length>3000)return reply({error:"Specifications must be under 3000 characters"},400);
+        const spec=JSON.stringify({notes:specification});
+        const exists=await query("select id from woodland.customers where id=$1::uuid limit 1",[customerId]);
+        if(!exists.length)return reply({error:"Customer not found"},400);
+        if(productId){
+          const p=await query("select id from woodland.products where id=$1::uuid",[productId]);
+          if(!p.length)return reply({error:"Product not found"},400);
+        }
+        if(isUpdate){
+          const rows=await query("with changed as (update woodland.orders set customer_id=$2::uuid,product_id=$3::uuid,quoted_total_kes=$4,customer_specifications=case when jsonb_typeof(customer_specifications)='object' then jsonb_set(customer_specifications,'{notes}',to_jsonb($5::text),true) else jsonb_build_object('notes',$5::text) end,updated_at=now() where id=$1::uuid and status='draft' and sales_type is null and updated_at=$6::timestamptz returning id,updated_at),audit as (insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id) select 'order',id,'draft_updated',$7::uuid from changed returning id) select changed.id,changed.updated_at from changed join audit on true",[b.id,customerId,productId,total,specification,b.expected_updated_at,me.id]);
+          if(!rows.length)return reply({error:"Draft changed elsewhere or is no longer editable. Refresh before retrying."},409);
+          return reply({ok:true,...rows[0],status:"draft",external_sync:"disabled"});
+        }
+        const rows=await query("with changed as (insert into woodland.orders(customer_id,product_id,status,quoted_total_kes,customer_specifications) values($1::uuid,$2::uuid,'draft',$3,jsonb_build_object('notes',$4::text)) returning id,updated_at),audit as (insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id) select 'order',id,'draft_created',$5::uuid from changed returning id) select changed.id,changed.updated_at from changed join audit on true",[customerId,productId,total,specification,me.id]);
+        return reply({ok:true,...rows[0],status:"draft",external_sync:"disabled"});
+      }
       if(action==="create_ready_made"){
         if(typeof b.name!=="string"||!b.name.trim()||b.name.length>180)return reply({error:"Enter a valid furniture name"},400);
-        const status=String(b.status||"Available");
-        if(!["Available","Reserved","Sold","Unavailable"].includes(status))return reply({error:"Invalid stock status"},400);
+        // New stock is always recorded as Available. Reservation and sale require a separate explicit action.
+        if(b.status && b.status!=="Available")return reply({error:"Create the item as Available. Reserve or sell it from its individual stock card."},400);
         const price=(b.selling_price_kes===null||b.selling_price_kes===undefined||b.selling_price_kes==="")?null:Number(b.selling_price_kes);
         if(price!==null&&(!Number.isFinite(price)||price<0))return reply({error:"Invalid selling price"},400);
-        const added=typeof b.date_added==="string"&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(b.date_added)?b.date_added:null;
-        const sold= status==="Sold" ? (typeof b.date_sold==="string"&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(b.date_sold)?b.date_sold:null) : null;
-        if(status==="Sold"&&!sold)return reply({error:"Date sold is required for sold furniture"},400);
-        const existingId=typeof b.airtable_record_id==="string"?b.airtable_record_id.trim():null;
-        const x=await query("insert into woodland.ready_mades(name,colour,status,selling_price_kes,date_added,date_sold,airtable_record_id,source) values($1,$2,$3,$4,$5,$6,$7,'dashboard') returning id",[b.name.trim(),String(b.colour||"").slice(0,100),status,price,added,sold,existingId||null]);
-        return reply({ok:true,id:x[0].id,excel_sync:"held_until_approved"});
+        const added=typeof b.date_added==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(b.date_added)?b.date_added:null;
+        const isPilot=b.pilot_test===true;
+        if(isPilot&&me.role!=="owner"&&me.role!=="manager")return reply({error:"Only owner or manager can create pilot items"},403);
+        const source=isPilot?"dashboard_pilot_test":"dashboard";
+        const x=await query("with created as (insert into woodland.ready_mades(name,colour,status,selling_price_kes,date_added,airtable_record_id,source) values($1,$2,'Available',$3,$4,null,$5) returning id,item_code,status) , audited as (insert into woodland.ready_made_status_audit(ready_made_id,old_status,new_status,changed_by,reason) select id,null,status,$6::uuid,'Stock item created' from created returning id) select created.id,created.item_code,created.status from created join audited on true",[b.name.trim(),String(b.colour||"").slice(0,100),price,added,source,me.id]);
+        return reply({ok:true,...x[0],pilot_test:isPilot,excel_sync:"held_until_approved"});
       }
       if(action==="update_ready_made"){
-        const pid=b.id;if(typeof pid!=="string"||!/^[0-9a-f-]{36}$/i.test(pid))return reply({error:"Invalid item ID"},400);
+        const pid=b.id;
+        if(typeof pid!=="string"||!/^[0-9a-f-]{36}$/i.test(pid))return reply({error:"Invalid item ID"},400);
+        if(me.role!=="owner"&&me.role!=="manager")return reply({error:"Only the owner or manager can change ready-made stock status"},403);
         const status=String(b.status||"");
         if(!["Available","Reserved","Sold","Unavailable"].includes(status))return reply({error:"Invalid stock status"},400);
-        const sold=status==="Sold"?(typeof b.date_sold==="string"&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(b.date_sold)?b.date_sold:null):null;
-        if(status==="Sold"&&!sold)return reply({error:"Sold date required"},400);
-        const rows=await query("update woodland.ready_mades set status=$2,date_sold=$3,updated_at=now() where id=$1::uuid returning id",[pid,status,sold]);
-        if(!rows.length)return reply({error:"Item not found"},404);
-        return reply({ok:true,excel_sync:"held_until_approved"});
+        const expected=String(b.expected_status||"");
+        if(!["Available","Reserved","Sold","Unavailable"].includes(expected))return reply({error:"Refresh the item before changing its status"},409);
+        if(expected==="Sold")return reply({error:"Sold stock cannot be changed without a separately approved correction process"},409);
+        if(expected===status)return reply({error:"Choose a different stock status"},400);
+        const allowed=(expected==="Available"&&["Reserved","Sold","Unavailable"].includes(status)) ||
+          (expected==="Reserved"&&["Available","Sold","Unavailable"].includes(status)) ||
+          (expected==="Unavailable"&&status==="Available");
+        if(!allowed)return reply({error:"Invalid status transition"},409);
+        const reference=typeof b.reservation_reference==="string"?b.reservation_reference.trim():"";
+        const reason=typeof b.reason==="string"?b.reason.trim():"";
+        if(status==="Reserved"&&(!b.payment_confirmed||reference.length<3||reference.length>180))
+          return reply({error:"Winnie must confirm the payment check and enter a customer or order reference before reserving"},400);
+        if(status==="Reserved"&&!["owner","manager"].includes(me.role))return reply({error:"Reservation must be confirmed by Winnie or an authorized manager"},403);
+        if(expected==="Reserved"&&status==="Available"&&reason.length<5)return reply({error:"Enter the reason for releasing the reservation"},400);
+        const sold=status==="Sold" && typeof b.date_sold==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(b.date_sold)?b.date_sold:null;
+        if(status==="Sold"&&(!sold||!b.sale_confirmed))return reply({error:"Confirm the sale and provide the sold date"},400);
+        if(status==="Sold"&&expected==="Available"&&reference.length<3)return reply({error:"Enter an order or customer reference for direct sale"},400);
+        const expectedUpdated=typeof b.expected_updated_at==="string"?b.expected_updated_at:"";
+        if(!expectedUpdated)return reply({error:"Refresh stock before editing"},409);
+        const rows=await query("with changed as (update woodland.ready_mades set status=$2,date_sold=case when $2='Sold' then $3::date else null end,reservation_reference=case when $2='Reserved' then $6 when $2='Sold' then coalesce(nullif($6,''),reservation_reference) else null end,reserved_at=case when $2='Reserved' then now() else null end,reserved_by=case when $2='Reserved' then $7::uuid else null end,updated_at=now() where id=$1::uuid and status=$4 and updated_at=$5::timestamptz returning id,item_code,status,updated_at), audited as (insert into woodland.ready_made_status_audit(ready_made_id,old_status,new_status,changed_by,reservation_reference,reason) select id,$4,$2,$7::uuid,$6,$8 from changed returning id) select changed.id,changed.item_code,changed.status,changed.updated_at from changed join audited on true",[pid,status,sold,expected,expectedUpdated,reference,me.id,reason||null]);
+        if(!rows.length)return reply({error:"This stock item was changed by someone else. Refresh before trying again."},409);
+        return reply({ok:true,...rows[0],excel_sync:"held_until_approved"});
       }
       if(action==="update_product"){
         if(typeof b.product_id!=="string"||!/^[0-9a-f-]{36}$/i.test(b.product_id))return reply({error:"Invalid product"},400);
