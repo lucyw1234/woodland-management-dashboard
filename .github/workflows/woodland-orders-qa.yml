@@ -17,9 +17,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - name: Check out QA candidate
+      - name: Check out isolated QA harness
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          persist-credentials: false
+      - name: Check out exact Orders release candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 141c9d36a8c07712ef6d0a92c2698ef5af3c61a5
+          path: release-candidate
           persist-credentials: false
       - name: Check container runtime
         run: docker info >/dev/null 2>&1 || { echo 'Docker daemon unavailable'; exit 1; }
@@ -36,24 +42,27 @@ jobs:
         run: |
           set -euo pipefail
           qa="$RUNNER_TEMP/woodland-orders-ci"
+          candidate=$(git -C release-candidate rev-parse HEAD)
+          [[ "$candidate" == '141c9d36a8c07712ef6d0a92c2698ef5af3c61a5' ]]
+          mkdir -p release-candidate/qa-report
+          printf '{"candidate":"%s"}\n' "$candidate" > release-candidate/qa-report/candidate.json
           mkdir -p "$qa"
           supabase --workdir "$qa" init
           sed -i 's/^project_id = .*/project_id = "woodland-orders-ci"/' "$qa/supabase/config.toml"
           printf '\n[functions.woodland-management]\nverify_jwt = false\n' >> "$qa/supabase/config.toml"
           mkdir -p "$qa/supabase/migrations"
           cp supabase/tests/ci/schema-baseline.sql "$qa/supabase/migrations/20261125000000_orders_qa_baseline.sql"
-          cp supabase/migrations/2026112523*_showroom_*.sql "$qa/supabase/migrations/"
+          cp release-candidate/supabase/migrations/2026112523*_showroom_*.sql "$qa/supabase/migrations/"
           mkdir -p "$qa/supabase/functions"
-          cp -R supabase/functions/woodland-management "$qa/supabase/functions/"
+          cp -R release-candidate/supabase/functions/woodland-management "$qa/supabase/functions/"
           node supabase/tests/ci/edge-diagnostics.mjs "$qa"
-          mkdir -p qa-report
       - name: Start local Supabase services and apply migrations
         shell: bash
         run: |
           set -euo pipefail
           qa="$RUNNER_TEMP/woodland-orders-ci"
           if ! supabase --workdir "$qa" start --exclude edge-runtime,studio,imgproxy,realtime,logflare,vector >"$RUNNER_TEMP/woodland-stack.log" 2>&1; then
-            printf '{"stack":"failed","integration":"not run"}\n' > qa-report/result.json
+            printf '{"stack":"failed","integration":"not run"}\n' > release-candidate/qa-report/result.json
             echo 'Supabase stack failed to start or apply the migrations.'
             exit 1
           fi
@@ -74,24 +83,26 @@ jobs:
             kill -0 "$edge_pid" 2>/dev/null || break
             sleep 2
           done
-          printf '{"stack":"ready","migrations":"applied","edge":"not ready"}\n' > qa-report/result.json
+          printf '{"stack":"ready","migrations":"applied","edge":"not ready"}\n' > release-candidate/qa-report/result.json
           echo 'The isolated Edge Function did not answer its readiness probe.'
           exit 1
       - name: Run authenticated Orders and receipt checks
-        run: node supabase/tests/ci/run.mjs
+        working-directory: release-candidate
+        run: node ../supabase/tests/ci/run.mjs
       - name: Browser smoke test against local services
         if: success()
+        working-directory: release-candidate
         run: |
           set -euo pipefail
           npm install --prefix "$RUNNER_TEMP/woodland-browser" --no-audit --no-fund playwright@1.61.1 @supabase/supabase-js@2.57.0 esbuild@0.25.12
           "$RUNNER_TEMP/woodland-browser/node_modules/.bin/playwright" install chromium
-          node supabase/tests/ci/run.mjs --browser
+          node ../supabase/tests/ci/run.mjs --browser
       - name: Upload sanitized QA summary
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: woodland-orders-qa-summary
-          path: qa-report/*.json
+          path: release-candidate/qa-report/*.json
           if-no-files-found: ignore
           retention-days: 1
       - name: Stop isolated Supabase stack
