@@ -2,6 +2,11 @@ name: Woodland Orders isolated QA
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - codex/woodland-orders-actions-qa
+    paths:
+      - '.github/workflows/woodland-orders-qa.yml'
 
 permissions:
   contents: read
