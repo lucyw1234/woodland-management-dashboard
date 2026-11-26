@@ -119,7 +119,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
     try { payload=JSON.parse(raw); } catch { return reply({error:"Invalid order data"},400); }
     if (!payload || !idPattern.test(payload.id)) return reply({error:"Invalid order ID"},400);
     try {
-      const [row]=await query("select woodland.save_showroom_order($1,$2::jsonb) as result",[me.id,raw]);
+      const [row]=await query("select woodland.save_showroom_order($1,$2::text::jsonb) as result",[me.id,raw]);
       return reply(row.result);
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code==="P0001") return reply({error:error.message},409);
@@ -136,7 +136,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
     const raw=await req.text();
     if(raw.length>6000)return reply({error:"Production step details are too long"},413);
     try {
-      const [row]=await query("select woodland.save_showroom_step($1,$2,$3::jsonb) as id",[me.id,id,raw]);
+      const [row]=await query("select woodland.save_showroom_step($1,$2,$3::text::jsonb) as id",[me.id,id,raw]);
       return reply(row);
     } catch(error) {
       if(error instanceof Error && "code" in error && error.code==="P0001")return reply({error:error.message},409);

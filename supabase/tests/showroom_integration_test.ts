@@ -42,8 +42,12 @@ Deno.test("isolated hosted showroom flow with manager and owner sessions", async
       headers,
       body: data instanceof FormData ? data : data ? JSON.stringify(data) : undefined,
     });
+    const bytes = await response.arrayBuffer();
     assertEquals(response.status, expected, action);
-    return response;
+    return new Response(bytes.byteLength ? bytes : null, {
+      status: response.status,
+      headers: response.headers,
+    });
   };
   const checkPrivate = async (url: string, bucket: string, contentType: string) => {
     const signed = new URL(url);

@@ -77,7 +77,7 @@ jobs:
           printf '{"stack":"ready","migrations":"applied","edge":"not ready"}\n' > qa-report/result.json
           echo 'The isolated Edge Function did not answer its readiness probe.'
           exit 1
-      - name: Run authenticated Orders suite with sanitized HTTP diagnostics
+      - name: Run authenticated Orders and receipt checks
         run: node supabase/tests/ci/run.mjs
       - name: Browser smoke test against local services
         if: success()
