@@ -1,0 +1,73 @@
+name: Woodland Orders isolated QA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    if: github.ref == 'refs/heads/codex/woodland-orders-actions-qa'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out QA candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check container runtime
+        run: docker info >/dev/null 2>&1 || { echo 'Docker daemon unavailable'; exit 1; }
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb
+        with:
+          version: 2.95.4
+      - name: Install Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        with:
+          deno-version: v2.5.6
+      - name: Prepare isolated stack
+        shell: bash
+        run: |
+          set -euo pipefail
+          qa="$RUNNER_TEMP/woodland-orders-ci"
+          mkdir -p "$qa"
+          supabase --workdir "$qa" init
+          sed -i 's/^project_id = .*/project_id = "woodland-orders-ci"/' "$qa/supabase/config.toml"
+          printf '\n[functions.woodland-management]\nverify_jwt = false\n' >> "$qa/supabase/config.toml"
+          mkdir -p "$qa/supabase/migrations"
+          cp supabase/tests/ci/schema-baseline.sql "$qa/supabase/migrations/20261125000000_orders_qa_baseline.sql"
+          cp supabase/migrations/2026112523*_showroom_*.sql "$qa/supabase/migrations/"
+          mkdir -p "$qa/supabase/functions"
+          cp -R supabase/functions/woodland-management "$qa/supabase/functions/"
+          mkdir -p qa-report
+      - name: Start local Supabase services and apply migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          qa="$RUNNER_TEMP/woodland-orders-ci"
+          if ! supabase --workdir "$qa" start >"$RUNNER_TEMP/woodland-stack.log" 2>&1; then
+            printf '{"stack":"failed","integration":"not run"}\n' > qa-report/result.json
+            echo 'Supabase stack failed to start or apply the migrations.'
+            exit 1
+          fi
+      - name: Run authenticated Orders integration suite
+        run: node supabase/tests/ci/run.mjs
+      - name: Browser smoke test against local services
+        if: success()
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/woodland-browser" --no-audit --no-fund playwright@1.61.1 @supabase/supabase-js@2.57.0 esbuild@0.25.12
+          "$RUNNER_TEMP/woodland-browser/node_modules/.bin/playwright" install chromium
+          node supabase/tests/ci/run.mjs --browser
+      - name: Upload sanitized QA summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: woodland-orders-qa-summary
+          path: qa-report/*.json
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Stop isolated Supabase stack
+        if: always()
+        run: supabase --workdir "$RUNNER_TEMP/woodland-orders-ci" stop >/dev/null 2>&1 || true

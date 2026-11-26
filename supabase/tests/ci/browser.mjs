@@ -1,0 +1,87 @@
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+
+export async function smoke(base, key, staff) {
+  if (base !== "http://127.0.0.1:54321") throw Error("Unexpected Auth origin");
+  const deps = join(process.env.RUNNER_TEMP, "woodland-browser");
+  const require = createRequire(join(deps, "package.json"));
+  const { chromium } = require("playwright");
+  const { build } = require("esbuild");
+  const bundled = await build({
+    stdin:{contents:'export {createClient} from "@supabase/supabase-js";',resolveDir:deps},
+    platform:"browser",format:"esm",bundle:true,write:false,logLevel:"silent",
+  });
+  const assetTypes = new Map([
+    ["staff.html","text/html"],["staff.css","text/css"],["staff.js","text/javascript"],
+    ["showroom.js","text/javascript"],["woodland-logo.webp","image/webp"],["woodland-header.webp","image/webp"],
+  ]);
+  const server = createServer(async (request,response)=>{
+    try {
+      const url = new URL(request.url,"http://127.0.0.1");
+      if (url.pathname === "/api/woodland" && request.method === "GET" && url.searchParams.has("action")) {
+        const upstream = await fetch(base+"/functions/v1/woodland-management"+url.search, {
+          redirect:"error", headers:{Authorization:request.headers.authorization ?? ""},
+        });
+        response.writeHead(upstream.status,{"Content-Type":upstream.headers.get("content-type") || "application/json"});
+        response.end(Buffer.from(await upstream.arrayBuffer()));
+        return;
+      }
+      if (url.pathname === "/supabase-client.js") {
+        response.writeHead(200,{"Content-Type":"text/javascript"});
+        response.end(bundled.outputFiles[0].text);
+        return;
+      }
+      const file=url.pathname.slice(1);
+      if (!assetTypes.has(file)) {response.writeHead(404).end();return;}
+      let body=await readFile(file);
+      if (file==="staff.js") {
+        body=body.toString().replace(/"https:\/\/esm\.sh\/[^"]+"/,'"/supabase-client.js"')
+          .replace(/url:\s*"https:\/\/[^"]+"/,'url: '+JSON.stringify(base))
+          .replace(/key:\s*"sb_publishable_[^"]+"/,'key: '+JSON.stringify(key));
+        if (/\.supabase\.co|esm\.sh/.test(body)) throw Error("Unexpected hosted origin in preview");
+      }
+      response.writeHead(200,{"Content-Type":assetTypes.get(file)});
+      response.end(body);
+    } catch {
+      response.writeHead(500).end();
+    }
+  });
+  await new Promise((resolve,reject)=>{
+    server.once("error",reject);
+    server.listen(0,"127.0.0.1",resolve);
+  });
+  let browser;
+  try {
+    browser=await chromium.launch();
+    const origin="http://127.0.0.1:"+server.address().port;
+    const page=await browser.newPage();
+    page.setDefaultTimeout(12000);
+    const external=[];
+    await page.route("**/*",route=>{
+      const url=new URL(route.request().url());
+      if (url.origin===origin || url.origin===base) return route.continue();
+      external.push(url.origin);
+      return route.abort();
+    });
+    await page.goto(origin+"/staff.html");
+    await page.locator("#email").fill(staff.email);
+    await page.locator("#password").fill(staff.password);
+    await page.locator("#signin").click();
+    await page.locator('nav [data-tab="orders"]').click();
+    await page.locator("#showroom-results").getByRole("table").waitFor();
+    await page.locator("#showroom-search").fill("QA");
+    await page.locator("#showroom-results").getByRole("table").waitFor();
+    await page.getByRole("button",{name:"Fabric to Buy",exact:true}).click();
+    await page.getByText("No matching orders.",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"New Order",exact:true}).click();
+    await page.getByRole("button",{name:"Custom / New Order",exact:true}).click();
+    await page.getByLabel("Measurement type").selectOption("custom");
+    await page.getByLabel("Custom dimensions").waitFor();
+    if (external.length) throw Error("External browser request blocked");
+  } finally {
+    try {await browser?.close();}
+    finally {await new Promise(resolve=>server.close(resolve));}
+  }
+}
