@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 
 export async function smoke(base, key, staff) {
-  if (base !== "http://127.0.0.1:54321") throw Error("Unexpected Auth origin");
+  if (base !== "http://127.0.0.1:54329") throw Error("Unexpected Auth origin");
   const deps = join(process.env.RUNNER_TEMP, "woodland-browser");
   const require = createRequire(join(deps, "package.json"));
   const { chromium } = require("playwright");
@@ -69,8 +69,12 @@ export async function smoke(base, key, staff) {
     await page.locator("#email").fill(staff.email);
     await page.locator("#password").fill(staff.password);
     await page.locator("#signin").click();
+    await page.locator('nav [data-tab="customers_leads"]').click();
+    await page.locator("#customers_leads").waitFor({state:"visible"});
     await page.locator('nav [data-tab="orders"]').click();
     await page.locator("#showroom-results").getByRole("table").waitFor();
+    await page.locator("#showroom-legacy summary").click();
+    await page.locator("#orders-list").getByText("QA-LEGACY", {exact:true}).waitFor();
     await page.locator("#showroom-search").fill("QA");
     await page.locator("#showroom-results").getByRole("table").waitFor();
     await page.getByRole("button",{name:"Fabric to Buy",exact:true}).click();

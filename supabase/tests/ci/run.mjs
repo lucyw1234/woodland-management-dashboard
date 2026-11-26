@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-const base = "http://127.0.0.1:54321";
+const stack = "http://127.0.0.1:54321";
+const base = "http://127.0.0.1:54329";
 const qa = join(process.env.RUNNER_TEMP ?? "", "woodland-orders-ci");
 const report = { stack: "ready", migrations: "applied by Supabase CLI" };
 const browserMode = process.argv.includes("--browser");
@@ -12,7 +13,7 @@ let stage = "verify local stack";
 try {
   const status = JSON.parse(execFileSync("supabase", ["--workdir", qa, "status", "--output", "json"],
     { encoding:"utf8", stdio:["ignore","pipe","ignore"] }));
-  if (status.API_URL !== base || !status.ANON_KEY || !status.SERVICE_ROLE_KEY) throw Error();
+  if (status.API_URL !== stack || !status.ANON_KEY || !status.SERVICE_ROLE_KEY) throw Error();
   const container = "supabase_db_woodland-orders-ci";
   const postgres = (sql) => execFileSync("docker", ["exec","-i",container,"psql","-U","postgres","-d","postgres","-At","-v","ON_ERROR_STOP=1"], {
     input:sql, encoding:"utf8", stdio:["pipe","pipe","pipe"],
@@ -37,6 +38,7 @@ try {
     staff.push({role,email,password});
   }
   if (browserMode) {
+    postgres("insert into woodland.orders(external_order_id,status,quoted_total_kes) values ('QA-LEGACY','draft',1200);");
     stage = "browser sign-in and order screens";
     const { smoke } = await import("./browser.mjs");
     await smoke(base, status.ANON_KEY, staff[0]);
@@ -55,29 +57,12 @@ try {
       tokens[role] = access_token;
     }
 
-    stage = "adapt candidate suite to runner loopback";
-    const source = await readFile("supabase/tests/showroom_integration_test.ts","utf8");
-    const guard = 'edge.protocol !== "https:" || expectedStorage.protocol !== "https:"';
-    const hostnameGuard = '      !/^[a-z0-9]{20}\\.supabase\\.co$/.test(edge.hostname) ||\n      edge.username || edge.password || edge.port ||';
-    if (!source.includes(guard) || !source.includes(hostnameGuard)) throw Error();
-    const adapted = source.replace(guard,
-      'edge.origin !== "http://127.0.0.1:54321" || expectedStorage.origin !== "http://127.0.0.1:54321"')
-      .replace(hostnameGuard,'      edge.username || edge.password ||')
-      .replace('    assertEquals(signed.origin, expectedStorage.origin);',`
-        if (["http://kong:8000","http://supabase_kong_woodland-orders-ci:8000"].includes(signed.origin)) {
-          signed.host = expectedStorage.host;
-        }
-        assertEquals(signed.origin, expectedStorage.origin);
-      `)
-      .replace('    assertEquals(response.status, expected, action);',
-        '    console.log("QA_HTTP", action, response.status, expected);\n    assertEquals(response.status, expected, action);');
-    const test = join(qa,"showroom_integration_test.ts");
-    await writeFile(test, adapted);
-    const allowed = "WOODLAND_QA_EDGE_URL,WOODLAND_QA_SUPABASE_URL,WOODLAND_QA_OWNER_TOKEN,WOODLAND_QA_MANAGER_TOKEN";
+    const test = "supabase/tests/showroom_integration_test.ts";
+    const allowed = "WOODLAND_QA_EDGE_URL,WOODLAND_QA_SUPABASE_URL,WOODLAND_QA_OWNER_TOKEN,WOODLAND_QA_MANAGER_TOKEN,WOODLAND_QA_ALLOW_LOOPBACK";
     stage = "execute authenticated API and Storage suite";
-    const run = spawnSync("deno", ["test","--no-lock","--allow-net=127.0.0.1:54321","--allow-env="+allowed,test], {
+    const run = spawnSync("deno", ["test","--no-lock","--allow-net=127.0.0.1:54329","--allow-env="+allowed,test], {
       env:{...process.env,WOODLAND_QA_EDGE_URL:base+"/functions/v1/woodland-management",
-        WOODLAND_QA_SUPABASE_URL:base,WOODLAND_QA_OWNER_TOKEN:tokens.owner,WOODLAND_QA_MANAGER_TOKEN:tokens.manager},
+        WOODLAND_QA_ALLOW_LOOPBACK:"1",WOODLAND_QA_SUPABASE_URL:base,WOODLAND_QA_OWNER_TOKEN:tokens.owner,WOODLAND_QA_MANAGER_TOKEN:tokens.manager},
       encoding:"utf8", stdio:["ignore","pipe","pipe"],
     });
     if (run.status !== 0) {
@@ -95,12 +80,6 @@ try {
         ["isolated endpoint guard", /Use the Edge Function directly on the isolated Supabase QA project/],
       ];
       report.diagnostic = diagnostics.find(([,pattern])=>pattern.test(output))?.[0] || "unclassified test failure";
-      const edgeLog = spawnSync("docker", ["logs","--tail","150","supabase_edge_runtime_woodland-orders-ci"], {
-        encoding:"utf8", stdio:["ignore","pipe","pipe"], maxBuffer: 1024 * 1024,
-      });
-      const edge = ((edgeLog.stderr || "") + "\n" + (edgeLog.stdout || ""))
-        .match(/QA_EDGE (?:[A-Z0-9_]+|unknown) (?:[a-z_]+|unknown)/g);
-      if (edge?.length) report.edgeDiagnostics = [...new Set(edge)].slice(-8);
       throw Error();
     }
     stage = "verify notifications stayed held";

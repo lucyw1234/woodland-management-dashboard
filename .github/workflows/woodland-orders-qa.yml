@@ -24,7 +24,7 @@ jobs:
       - name: Check out exact Orders release candidate
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 141c9d36a8c07712ef6d0a92c2698ef5af3c61a5
+          ref: 2de91e87c2acf8143a19ee44166d1ffd65a312b2
           path: release-candidate
           persist-credentials: false
       - name: Check container runtime
@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           qa="$RUNNER_TEMP/woodland-orders-ci"
           candidate=$(git -C release-candidate rev-parse HEAD)
-          [[ "$candidate" == '141c9d36a8c07712ef6d0a92c2698ef5af3c61a5' ]]
+          [[ "$candidate" == '2de91e87c2acf8143a19ee44166d1ffd65a312b2' ]]
           mkdir -p release-candidate/qa-report
           printf '{"candidate":"%s"}\n' "$candidate" > release-candidate/qa-report/candidate.json
           mkdir -p "$qa"
@@ -53,9 +53,6 @@ jobs:
           mkdir -p "$qa/supabase/migrations"
           cp supabase/tests/ci/schema-baseline.sql "$qa/supabase/migrations/20261125000000_orders_qa_baseline.sql"
           cp release-candidate/supabase/migrations/2026112523*_showroom_*.sql "$qa/supabase/migrations/"
-          mkdir -p "$qa/supabase/functions"
-          cp -R release-candidate/supabase/functions/woodland-management "$qa/supabase/functions/"
-          node supabase/tests/ci/edge-diagnostics.mjs "$qa"
       - name: Start local Supabase services and apply migrations
         shell: bash
         run: |
@@ -70,15 +67,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          qa="$RUNNER_TEMP/woodland-orders-ci"
-          db_host=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' supabase_db_woodland-orders-ci)
-          [[ "$db_host" =~ ^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)[0-9.]+$ ]] || exit 1
-          printf 'WOODLAND_QA_DB_HOST=%s\n' "$db_host" > "$qa/edge-qa.env"
-          supabase --workdir "$qa" functions serve woodland-management --env-file "$qa/edge-qa.env" >"$RUNNER_TEMP/woodland-edge.log" 2>&1 &
+          node supabase/tests/ci/serve-candidate.mjs >"$RUNNER_TEMP/woodland-edge.log" 2>&1 &
           edge_pid=$!
           for attempt in {1..35}; do
             code=$(curl --max-time 5 --silent --output /dev/null --write-out '%{http_code}' \
-              'http://127.0.0.1:54321/functions/v1/woodland-management?action=showroom_staff' || true)
+              'http://127.0.0.1:54329/functions/v1/woodland-management?action=showroom_staff' || true)
             if [[ "$code" == "401" ]]; then exit 0; fi
             kill -0 "$edge_pid" 2>/dev/null || break
             sleep 2
