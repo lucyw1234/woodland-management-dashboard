@@ -28,6 +28,7 @@ async function api(action, data) {
     },
     body: data instanceof FormData ? data : data ? JSON.stringify(data) : undefined,
   });
+  if (r.ok && r.headers.get("content-type")?.startsWith("application/pdf")) return r.blob();
   const j = await r.json();
   if (!r.ok) throw Error(j.error || "Request failed");
   return j;

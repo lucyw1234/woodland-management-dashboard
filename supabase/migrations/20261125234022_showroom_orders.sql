@@ -18,6 +18,7 @@ alter table woodland.orders
   add column scheduled_delivery_time time,
   add column production_ready boolean not null default false,
   add column delivery_override_reason text,
+  add constraint showroom_transport_finite check (transport_amount_kes is null or transport_amount_kes::text not in ('NaN','Infinity','-Infinity')),
   add constraint showroom_order_shape check (sales_type is null or (
     customer_id is not null and external_order_id is not null and served_by is not null
     and platform_source is not null and payment_arrangement is not null
@@ -157,8 +158,9 @@ begin
       end if;
       entry.fabric_bought := true;
     when 'confirm' then
-      if previous.status<>'draft' or previous.transport_agreement is null or coalesce(previous.quoted_total_kes,0)<=0 then
-        raise exception 'Confirmation requires an agreed sales price and transport agreement' using errcode='P0001';
+      if previous.status<>'draft' or previous.transport_agreement is null or coalesce(previous.quoted_total_kes,0)<=0
+        or (previous.transport_agreement in ('client','shared') and previous.transport_amount_kes is null) then
+        raise exception 'Confirmation requires an agreed sales price, transport terms and an amount for paid transport' using errcode='P0001';
       end if;
       entry.status := 'Received';
       entry.confirmed_at := now();
@@ -226,3 +228,18 @@ $$;
 revoke all on function woodland.save_showroom_order(uuid,jsonb) from public, anon, authenticated;
 grant execute on function woodland.save_showroom_order(uuid,jsonb) to service_role;
 
+create view woodland.showroom_order_totals with (security_invoker=true) as
+select b.order_id,b.external_order_id,b.total_price_kes as furniture_price_kes,
+  charge.customer_transport_kes,
+  b.total_price_kes+charge.customer_transport_kes as total_payable_kes,
+  b.verified_payments_kes,
+  b.total_price_kes+charge.customer_transport_kes-b.verified_payments_kes as balance_kes
+from woodland.verified_order_balances b join woodland.orders o on o.id=b.order_id
+cross join lateral (select case o.transport_agreement
+  when 'free' then 0::numeric
+  when 'client' then o.transport_amount_kes
+  when 'shared' then round(o.transport_amount_kes/2,2)
+  end as customer_transport_kes) charge
+where o.sales_type is not null;
+revoke all on woodland.showroom_order_totals from public,anon,authenticated;
+grant select on woodland.showroom_order_totals to service_role;

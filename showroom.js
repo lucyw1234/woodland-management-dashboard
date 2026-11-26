@@ -494,6 +494,22 @@ export function bindShowroom({api,money,role,showLegacyOrders}) {
     if(order.id){
       const payments=group(form,"Verified payments");
       payments.append(node("p","Verified "+money(order.verified_payments_kes,"—")+" · Balance "+money(order.balance_kes,"—")));
+      if (order.total_payable_kes != null) {
+        payments.append(node("p","Furniture "+money(order.quoted_total_kes)+" · Customer transport "+
+          money(order.customer_transport_kes)+" · Total payable "+money(order.total_payable_kes)));
+      }
+      if(order.confirmed_at && order.status!=="cancelled")payments.append(button("Download invoice PDF",async()=>{
+        await run(async()=>{
+          const pdf=await get("showroom_receipt_invoice",{id});
+          const url=URL.createObjectURL(pdf);
+          const download=node("a");
+          download.href=url;
+          download.download=order.external_order_id+"-invoice.pdf";
+          download.click();
+          setTimeout(()=>URL.revokeObjectURL(url),30000);
+          say("Invoice downloaded.");
+        });
+      }));
       for(const payment of detail.payments||[]){
         payments.append(node("p",[money(payment.amount_kes),payment.payment_method,payment.external_payment_reference,payment.verification_status].filter(Boolean).join(" · ")));
       }

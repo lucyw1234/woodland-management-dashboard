@@ -8,9 +8,16 @@ const money=(value: unknown)=>value==null ? "—" : "KES "+Number(value).toLocal
 const safeText=(value: unknown)=>String(value ?? "—").replace(/\s+/g," ").trim()
   .replace(/[^\u0020-\u007e\u00a0-\u00ff\u2013\u2014]/gu,"?");
 
-export async function makeReceipt(number: string,snapshot: Record<string,string | number | null>,approvedAt: string) {
+const date=(value: string | number | null)=>value ?
+  new Intl.DateTimeFormat("en-KE",{dateStyle:"medium",timeZone:"Africa/Nairobi"}).format(new Date(value)) : "—";
+type Snapshot = Record<string,string | number | null>;
+export async function makeReceipt(number: string,snapshot: Snapshot,approvedAt: string) {
+  return makeDocument(number,snapshot,approvedAt,false);
+}
+
+async function makeDocument(number: string,snapshot: Snapshot,issuedAt: string,invoice: boolean) {
   const doc=await PDFDocument.create();
-  doc.setTitle("Woodland receipt "+number);
+  doc.setTitle((invoice?"Woodland invoice ":"Woodland receipt ")+number);
   const normal=await doc.embedFont(StandardFonts.Helvetica);
   const bold=await doc.embedFont(StandardFonts.HelveticaBold);
   const ink=rgb(0.28,0.06,0.12);
@@ -21,16 +28,24 @@ export async function makeReceipt(number: string,snapshot: Record<string,string 
     y-=size+8;
   };
   line("Woodland Furnitures and Interiors",21,bold);
-  line("Payment receipt",16,bold);
+  line(invoice?"Customer invoice":"Payment receipt",16,bold);
   y-=15;
-  const fields: [string,unknown][]=[
-    ["Receipt number",number],["Order number",snapshot.order_number],["Customer",snapshot.customer],
-    ["Approved",new Intl.DateTimeFormat("en-KE",{dateStyle:"medium",timeZone:"Africa/Nairobi"}).format(new Date(approvedAt))],
-    ["Verified payment",money(snapshot.amount)],["Payment method",snapshot.method],
-    ["Payment reference",snapshot.reference],["Outstanding balance at approval",money(snapshot.balance)],
-    ["Transport agreement",transportLabels[String(snapshot.transport)]],
-    ["Agreed transport amount",money(snapshot.transport_amount)],["Transport notes",snapshot.transport_notes]
+  const fields: [string,unknown][] = [
+    [invoice?"Invoice / order number":"Receipt number",number],
+    ...(!invoice ? [["Order number",snapshot.order_number] as [string,unknown]] : []),
+    ["Customer",snapshot.customer], [invoice?"Invoice date":"Approved",date(issuedAt)]
   ];
+  if (!invoice) fields.push(["Amount paid",money(snapshot.amount)],["Payment date",date(snapshot.payment_date)],
+    ["Payment method",snapshot.method],["Payment reference",snapshot.reference]);
+  fields.push(
+    ["Furniture selling price",money(snapshot.furniture_price)],
+    ["Transport agreement",transportLabels[String(snapshot.transport)]],
+    ["Agreed transport amount",money(snapshot.transport_amount)],
+    ["Customer transport charge",money(snapshot.customer_transport)],
+    ["Order total payable",money(snapshot.total_payable)],
+    ["Remaining verified balance",money(snapshot.balance)],
+    ["Transport notes",snapshot.transport_notes]
+  );
   for(const [label,value] of fields){
     line(label,10,bold);
     let pending=safeText(value);
@@ -52,6 +67,19 @@ export async function receiptAction(req: Request,url: URL,action: string,me: Sta
   if(!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id))return reply({error:"Invalid receipt"},400);
   const storage=()=>createClient(base,Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"",
     {auth:{persistSession:false,autoRefreshToken:false}}).storage.from(bucketName);
+  if(req.method==="GET" && action==="showroom_receipt_invoice"){
+    const [row]=await query(`
+      select o.external_order_id,c.full_name as customer,o.confirmed_at,o.transport_agreement as transport,
+        o.transport_amount_kes as transport_amount,o.transport_notes,t.furniture_price_kes as furniture_price,
+        t.customer_transport_kes as customer_transport,t.total_payable_kes as total_payable,t.balance_kes as balance
+      from woodland.orders o join woodland.customers c on c.id=o.customer_id
+      join woodland.showroom_order_totals t on t.order_id=o.id
+      where o.id=$1 and o.confirmed_at is not null and lower(o.status)<>'cancelled' and t.total_payable_kes is not null`,[id]);
+    if(!row)return reply({error:"Confirm the order and complete transport terms before opening its invoice"},409);
+    const pdf=await makeDocument(row.external_order_id,row,new Date(row.confirmed_at).toISOString(),true);
+    return new Response(new Uint8Array(pdf),{headers:{"Content-Type":"application/pdf","Cache-Control":"no-store",
+      "Content-Disposition":"attachment; filename=woodland-invoice.pdf"}});
+  }
   if(req.method==="GET" && action==="showroom_receipt_document"){
     const [row]=await query("select document_url from woodland.receipts where id=$1 and status='issued' and document_provider='woodland-private'",[id]);
     if(!row)return reply({error:"Receipt PDF unavailable"},404);
