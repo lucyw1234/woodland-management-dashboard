@@ -42,8 +42,12 @@ Deno.test("isolated hosted showroom flow with manager and owner sessions", async
       headers,
       body: data instanceof FormData ? data : data ? JSON.stringify(data) : undefined,
     });
+    const bytes = await response.arrayBuffer();
     assertEquals(response.status, expected, action);
-    return response;
+    return new Response(bytes.byteLength ? bytes : null, {
+      status: response.status,
+      headers: response.headers,
+    });
   };
   const checkPrivate = async (url: string, bucket: string, contentType: string) => {
     const signed = new URL(url);
@@ -102,6 +106,14 @@ Deno.test("isolated hosted showroom flow with manager and owner sessions", async
   assertEquals((await detail(id)).order.fabric_bought, true);
   assert(!(await fabricQueue()).some(order => order.id === id), "Bought fabric stayed in the procurement queue");
   await call("showroom_save", manager, {id, operation:"confirm", version:bought.version});
+  const step = await (await call("showroom_step", manager, {
+    name: "QA frame assembly",
+    status: "pending",
+    staff: me,
+  }, id)).json();
+  const storedStep = (await detail(id)).steps.find((item: {id:string}) => item.id === step.id);
+  assertEquals(storedStep?.step_name, "QA frame assembly");
+  assertEquals(storedStep?.assigned_staff_id, me);
   await call("submit_payment", manager, {
     order_id:id, reference:qa, method:"Cash", amount_kes:250, payment_date:new Intl.DateTimeFormat("sv-SE",{timeZone:"Africa/Nairobi"}).format(new Date()),
   });
