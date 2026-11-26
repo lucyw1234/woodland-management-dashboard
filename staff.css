@@ -862,3 +862,24 @@ label {
 .ops-form h3 {margin-top:0;}
 .ops-form-buttons {display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;}
 .ops-results .item button, #orders-list .item button {margin-top:9px;}
+.showroom-heading, .showroom-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .65rem;
+  margin-bottom: 1rem;
+}
+.showroom-heading { justify-content: space-between; }
+.showroom-tabs [aria-pressed="true"] { background: var(--burgundy); color: var(--surface); }
+.showroom-legacy { margin-top: 1rem; }
+.showroom-legacy summary { cursor: pointer; }
+#showroom-dialog {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  color: var(--ink);
+  background: var(--cream);
+  width: min(760px, calc(100% - 1rem));
+  max-height: 90dvh;
+  padding: clamp(.9rem, 3vw, 1.5rem);
+}
+#showroom-dialog::backdrop { background: #29211f88; }

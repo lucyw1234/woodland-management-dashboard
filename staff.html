@@ -635,8 +635,35 @@
               </div>
             </section>
             <section class="panel tab hide" id="orders">
-              <h2>Orders and balances</h2>
-              <p class="muted">Create, review and confirm orders in Supabase. Confirmation requires a saved customer, positive agreed price and product or detailed furniture requirements. Payment verification, receipts, stock reservations and external automations remain disabled.</p>
+              <div class="showroom-heading">
+                <h2>Orders</h2>
+                <button type="button" class="primary" id="showroom-new">New Order</button>
+              </div>
+              <p class="alert" id="showroom-availability">Showroom Orders is awaiting activation. These views do not load or save showroom records.</p>
+              <div class="showroom-tabs" role="group" aria-label="Order views">
+                <button type="button" data-order-view="all" aria-pressed="true">Orders Register</button>
+                <button type="button" data-order-view="custom" aria-pressed="false">Custom Orders</button>
+                <button type="button" data-order-view="ready_made" aria-pressed="false">Ready-Made Orders</button>
+                <button type="button" data-order-view="repair" aria-pressed="false">Repair Requests</button>
+                <button type="button" data-order-view="fabric" aria-pressed="false">Fabric to Buy</button>
+                <button type="button" data-order-view="production" aria-pressed="false">Production Tracking</button>
+                <button type="button" data-order-view="receipts" aria-pressed="false">Payments and Receipts</button>
+              </div>
+              <div id="showroom-results" aria-live="polite">
+                <h3 id="showroom-view-title">Orders Register</h3>
+                <p class="muted" id="showroom-view-message">Showroom order records and search will be available after activation.</p>
+              </div>
+              <dialog id="showroom-dialog" aria-labelledby="showroom-dialog-title">
+                <div class="showroom-heading">
+                  <h2 id="showroom-dialog-title">New Order</h2>
+                  <form method="dialog"><button type="submit">Close</button></form>
+                </div>
+                <p class="alert">Order saving and photo uploads are unavailable until activation.</p>
+                <p class="muted">The showroom form will capture customer and staff details, furniture specifications, fabric procurement, pricing and transport, production and delivery, and private photos.</p>
+              </dialog>
+              <details class="showroom-legacy">
+              <summary>Existing orders and balances</summary>
+              <p class="muted">This is the current live order workflow. Confirmation requires a saved customer, an agreed price above zero, and a product or detailed furniture requirements.</p>
               <form id="order-draft-form" class="ops-form">
                 <h3 id="order-form-title">Create order draft</h3>
                 <label for="order-customer">Customer</label>
@@ -654,6 +681,7 @@
               </form>
               <h3>Saved orders</h3>
               <div id="orders-list"></div>
+              </details>
             </section>
             <section class="panel tab hide" id="customers_leads">
               <div class="ops-section-head"><h2>Customers & Leads</h2><span class="ops-section-label">Supabase live view</span></div>
