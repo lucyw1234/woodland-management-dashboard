@@ -8,6 +8,7 @@ const config = {
   $ = (id) => document.getElementById(id);
 let current = null,
   staffRole = "",
+  showroomEnabled = false,
   editingProductId = null;
 async function api(action, data) {
   const {
@@ -17,18 +18,19 @@ async function api(action, data) {
   const u = new URL("/api/woodland", location.origin);
   const chunks = action.split("&");
   u.searchParams.set("action", chunks[0]);
-  if (chunks.length > 1) {
-    const kv = chunks[1].split("=");
-    u.searchParams.set(kv[0], decodeURIComponent(kv[1] || ""));
+  for (const [key, value] of new URLSearchParams(chunks.slice(1).join("&"))) {
+    u.searchParams.set(key, value);
   }
+  const multipart = data instanceof FormData;
   const r = await fetch(u, {
     method: data ? "POST" : "GET",
     headers: {
       Authorization: "Bearer " + session.access_token,
-      "Content-Type": "application/json",
+      ...(multipart ? {} : { "Content-Type": "application/json" }),
     },
-    body: data ? JSON.stringify(data) : undefined,
+    body: multipart ? data : data ? JSON.stringify(data) : undefined,
   });
+  if (r.ok && r.headers.get("content-type")?.startsWith("application/pdf")) return r.blob();
   const j = await r.json();
   if (!r.ok) throw Error(j.error || "Request failed");
   return j;
@@ -130,6 +132,8 @@ async function refresh() {
     } = await sb.auth.getSession();
     if (!session || !$("recovery-panel").classList.contains("hide")) return;
     staffRole = data.role || "";
+    showroomEnabled = data.showroom_enabled === true;
+    if (!$("orders").classList.contains("hide")) void showroom.refresh();
     $("pc").textContent = data.products ?? "—";
     $("hc").textContent = data.handoffs ?? "—";
     $("nav-count").textContent = data.handoffs ?? "";
@@ -340,9 +344,55 @@ function photoList(value) {
 }
 
 function availableProductPhotos(product) {
-  return photoList(
-    product.catalog_approved ? product.published_image_urls : product.preview_image_urls,
-  ).filter((url) => /^https:\/\//i.test(url));
+  const safe = (url) => typeof url === "string" && /^https:\/\//i.test(url) ? url : "";
+  if (product.catalog_approved) {
+    const urls = photoList(product.published_image_urls).map(safe).filter(Boolean);
+    return { length: urls.length, url: async index => urls[index] };
+  }
+  const length = photoList(product.image_urls).length;
+  let urls = Array.isArray(product.preview_image_urls) ? product.preview_image_urls.map(safe) : [];
+  let expiry = Number(product.preview_expires_at) || 0;
+  let pending;
+  const refresh = () => {
+    if (!pending) pending = api("product_previews&" + new URLSearchParams({id:product.id}))
+      .then(data => { urls = data.urls.map(safe); expiry = data.expires_at; })
+      .finally(() => { pending = undefined; });
+    return pending;
+  };
+  return {
+    length,
+    async url(index, failedUrl) {
+      if (Date.now() >= expiry || !urls[index] || failedUrl === urls[index]) await refresh();
+      return urls[index];
+    },
+  };
+}
+
+const photoLoads = new WeakMap();
+function loadProductPhoto(image, photos, index) {
+  const load = {};
+  photoLoads.set(image, load);
+  const apply = async (failedUrl) => {
+    try {
+      const url = await photos.url(index, failedUrl);
+      if (photoLoads.get(image) !== load) return;
+      if (!url) throw Error("Missing photo link");
+      image.onerror = failedUrl ? unavailable : () => apply(url);
+      image.src = url;
+    } catch {
+      if (photoLoads.get(image) === load) unavailable();
+    }
+  };
+  function unavailable() {
+    image.onerror = null;
+    image.removeAttribute("src");
+    image.title = "Photo unavailable. Select the photo again to retry.";
+  }
+  image.title = "";
+  image.referrerPolicy = "no-referrer";
+  image.onerror = null;
+  image.removeAttribute("src");
+  apply();
 }
 
 function openProductPhotoViewer(urls, initialIndex, productName) {
@@ -358,7 +408,7 @@ function openProductPhotoViewer(urls, initialIndex, productName) {
   const next = element("button", "Next photo");
   let index = initialIndex;
   function update() {
-    image.src = urls[index];
+    loadProductPhoto(image, urls, index);
     image.alt = productName + ", photo " + (index + 1) + " of " + urls.length;
     counter.textContent = "Photo " + (index + 1) + " of " + urls.length;
     previous.disabled = urls.length < 2;
@@ -402,13 +452,13 @@ function renderProductPhoto(card, product) {
   main.append(photo);
   main.onclick = () => openProductPhotoViewer(urls, currentIndex, product.name);
   const strip = element("div", null, "product-gallery-thumbnails");
-  const thumbs = urls.map((url, index) => {
+  const thumbs = Array.from({length:urls.length}, (_, index) => {
     const thumbnailButton = element("button", null, "product-gallery-thumb");
     thumbnailButton.type = "button";
     thumbnailButton.title = "View photo " + (index + 1);
     thumbnailButton.setAttribute("aria-label", "View photo " + (index + 1) + " of " + urls.length);
     const thumbnail = element("img");
-    thumbnail.src = url;
+    loadProductPhoto(thumbnail, urls, index);
     thumbnail.alt = product.name + " photo " + (index + 1);
     thumbnail.loading = "lazy";
     thumbnail.referrerPolicy = "no-referrer";
@@ -419,7 +469,7 @@ function renderProductPhoto(card, product) {
   });
   function select(index) {
     currentIndex = index;
-    photo.src = urls[index];
+    loadProductPhoto(photo, urls, index);
     thumbs.forEach((thumb, i) => thumb.setAttribute("aria-pressed", String(i === index)));
     counter.textContent = "Photo " + (index + 1) + " of " + urls.length;
   }
@@ -449,18 +499,18 @@ function renderEditProductPhotos(product) {
     return;
   }
   const thumbs = element("div", null, "edit-product-photo-grid");
-  urls.forEach((url, i) => {
+  for (let i = 0; i < urls.length; i++) {
     const button = element("button", null, "edit-product-photo");
     button.type = "button";
     button.title = "Open existing photo " + (i + 1);
     const img = element("img");
-    img.src = url;
+    loadProductPhoto(img, urls, i);
     img.alt = product.name + ", current photo " + (i + 1);
     img.loading = "lazy";
     button.append(img);
     button.onclick = () => openProductPhotoViewer(urls, i, product.name);
     thumbs.append(button);
-  });
+  }
   container.append(thumbs, element("p", "These photos are already saved. Choosing new files will add photos, not replace the existing ones.", "muted"));
 }
 async function showProducts() {
@@ -706,9 +756,9 @@ async function loadOrderFormOptions() {
   fillSelect($("order-customer"),(customerData.customers||[]).map(x=>({id:x.id,name:x.full_name+(x.phone ? " ("+x.phone+")" : "")})),"Choose a saved customer",chosenCustomer);
   fillSelect($("order-product"),(productData.products||[]).map(x=>({id:x.id,name:x.name})),"No product selected",chosenProduct);
 }
-async function showOrders() {
+async function showOrders(id) {
   $("oc").textContent = "—";
-  const data = await api("orders");
+  const data = await api(id ? "orders&" + new URLSearchParams({ id }) : "orders");
   const limited = data.orders.length >= 100;
   $("oc").textContent = data.total ?? (limited ? "≥" + data.orders.length : data.orders.length);
   $("orders-detail").textContent = data.total == null && limited ? "Latest orders returned" : "Recorded in Supabase";
@@ -724,7 +774,7 @@ async function showOrders() {
         ["Delivery date",displayDate(order.delivery_date)],
         ["Requirements",order.customer_specifications?.notes]
       ]));
-    if (order.status === "draft" && ["owner","manager"].includes(staffRole) && order.customer_id) {
+    if (!order.sales_type && order.status === "draft" && ["owner","manager"].includes(staffRole) && order.customer_id) {
       const edit=element("button","Edit draft");
       edit.type="button";
       edit.onclick=async()=>{
@@ -871,8 +921,10 @@ async function loadPaymentOrderOptions() {
   const data=await api("orders");
   const select=$("payment-order");
   const selected=select.value;
-  fillSelect(select,(data.orders||[]).filter(x=>x.status==="confirmed").map(x=>({
-    id:x.id,name:(x.external_order_id||x.id.slice(0,8))+" · "+(x.customer_name||"Customer")+" · "+money(x.total_price_kes)
+  fillSelect(select,(data.orders||[]).filter(x=>!x.sales_type
+    ? x.status==="confirmed"
+    : showroomEnabled && ["Received","In Production","Ready","Delivered"].includes(x.status)).map(x=>({
+    id:x.id,name:(x.external_order_id||x.id.slice(0,8))+" · "+(x.customer_name||"Customer")+" · "+money(x.total_payable_kes ?? x.total_price_kes)
   })),"Choose confirmed order",selected);
 }
 $("payment-form").onsubmit=async event=>{
@@ -948,7 +1000,7 @@ async function showOperationsSection(id) {
     }
     if (config.special === "finance") {
       const canSubmit = ["owner","manager","accounts"].includes(staffRole);
-      const canReview = ["owner","accounts"].includes(staffRole);
+      const canReview = staffRole === "owner";
       $("payment-form").classList.toggle("hide",!canSubmit);
       if(canSubmit)await loadPaymentOrderOptions();
       target.append(element("h3","Payment records ("+(data.payments||[]).length+" shown)"));
@@ -958,7 +1010,7 @@ async function showOperationsSection(id) {
         card.append(element("h3",p.external_payment_reference||"Payment"),pill(p.verification_status),
           details([["Order",p.external_order_id||p.order_id],["Amount",money(p.amount_kes)],["Method",p.payment_method],
             ["Paid date",displayDate(p.payment_date)],["Notes",p.notes],["Reviewed",displayDate(p.verified_at)]]));
-        if(canReview && p.verification_status==="pending") {
+        if(canReview && (!p.sales_type || showroomEnabled) && p.verification_status==="pending") {
           const verify=element("button","Verify payment"),reject=element("button","Reject payment");
           verify.type="button";reject.type="button";
           const review=async decision=>{
@@ -976,7 +1028,7 @@ async function showOperationsSection(id) {
           verify.onclick=()=>void review("verified");reject.onclick=()=>void review("rejected");
           card.append(verify,reject);
         }
-        if(canReview && p.verification_status==="verified") {
+        if(canReview && !p.sales_type && p.verification_status==="verified") {
           const request=element("button","Request receipt draft");
           request.type="button";
           request.onclick=async()=>{
@@ -1097,9 +1149,9 @@ function setDrawer(open, restoreFocus = true) {
   else if (restoreFocus) $("nav-open").focus();
 }
 
-async function showLegacyOrders() {
+async function showLegacyOrders(id) {
   $("showroom-legacy").open = true;
-  await showOrders();
+  await showOrders(id);
 }
 
 function selectTab(tab) {
@@ -1120,7 +1172,7 @@ function selectTab(tab) {
 
 for (const button of document.querySelectorAll("nav button"))
   button.onclick = () => selectTab(button.dataset.tab);
-const showroom = bindShowroom({ api, money, role: () => staffRole, showLegacyOrders, enabled: false });
+const showroom = bindShowroom({ api, money, role: () => staffRole, showLegacyOrders, isEnabled: () => showroomEnabled });
 for (const id of ["all-attention", "open-conversations", "notifications"])
   $(id).onclick = () => selectTab("handoffs");
 $("nav-open").onclick = () =>

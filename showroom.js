@@ -112,10 +112,10 @@ function lookup(parent,label,name,initial,search,format) {
   return {select,shell};
 }
 
-export function bindShowroom({api: request,money,role,showLegacyOrders,enabled}) {
+export function bindShowroom({api: request,money,role,showLegacyOrders,isEnabled}) {
   const unavailable = "Showroom Orders is unavailable until activation.";
   const api = (action, data) => {
-    if (!enabled) return Promise.reject(new Error(unavailable));
+    if (!isEnabled()) return Promise.reject(new Error(unavailable));
     return request(action, data);
   };
   const results=byId("showroom-results");
@@ -125,7 +125,6 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
   const search=byId("showroom-search");
   const sales=byId("showroom-type");
   const filter=byId("showroom-status");
-  for (const control of [search,sales,filter]) control.disabled=!enabled;
   let page=0, view="all", listRequest=0, openRequest=0, timer, busy=false;
   options(sales,types,"All sales types");
   options(filter,statuses,"All statuses");
@@ -179,7 +178,7 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
     } catch {return "—";}
   }
   function receiptAction(row){
-    if(!["owner","accounts"].includes(role()) || !row.showroom_order)return "—";
+    if(role()!=="owner" || !row.showroom_order)return "—";
     const approve=row.status==="draft";
     if(!approve && !(row.approved_showroom && ["approved","failed","generating"].includes(row.status)))return "—";
     return button(approve?"Approve receipt":"Generate PDF",async(event)=>{
@@ -198,7 +197,9 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
     byId("showroom-type-label").hidden=isReceipts;
     byId("showroom-status-label").hidden=view!=="all";
     search.placeholder=isReceipts?"Receipt number, order or customer":"Order number, customer or product";
-    if (!enabled) {
+    for (const control of [search,sales,filter]) control.disabled=!isEnabled();
+    if (!isEnabled()) {
+      byId("showroom-pagination").hidden=true;
       const headers = isReceipts
         ? ["Receipt","Order","Customer","Verified payment","Status","PDF","Generation error","Action"]
         : view==="fabric"
@@ -265,12 +266,12 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
     const serial=++openRequest;
     byId("showroom-dialog-title").textContent="New Order";
     editor.replaceChildren(node("h3","Choose a sales type"));
-    say(enabled ? "" : "Saving, customer lookup, staff assignment and photo upload are unavailable until activation.");
+    say(isEnabled() ? "" : "Saving, customer lookup, staff assignment and photo upload are unavailable until activation.");
     dialog.showModal();
     for (const [type,label] of Object.entries(types)) {
       editor.append(button(label,async()=>{
         dialog.scrollTop=0;
-        if (!enabled) {
+        if (!isEnabled()) {
           render(type,{staff:[]});
           return;
         }
@@ -285,6 +286,7 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
     }
   }
   function render(type,staff,detail={}) {
+    const enabled=isEnabled();
     const order=detail.order || {};
     const id=order.id || (enabled ? crypto.randomUUID() : null);
     const locked=Boolean(order.id && order.status!=="draft");
@@ -407,7 +409,7 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
     const uploaded=new WeakMap();
     form.onsubmit=async(event)=>{
       event.preventDefault();
-      if(!enabled || busy)return;
+      if(!isEnabled() || busy)return;
       const data=Object.fromEntries(new FormData(form));
       delete data[""];
       for(const key of Object.keys(data)) data[key]=data[key].trim()||null;
