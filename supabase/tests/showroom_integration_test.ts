@@ -20,20 +20,25 @@ Deno.test("isolated hosted showroom flow with manager and owner sessions", async
   if (edge.protocol !== "https:" || expectedStorage.protocol !== "https:" ||
       production.has(edge.hostname) || production.has(expectedStorage.hostname) ||
       edge.origin !== expectedStorage.origin ||
+      !/^[a-z0-9]{20}\.supabase\.co$/.test(edge.hostname) ||
+      edge.username || edge.password || edge.port ||
+      expectedStorage.username || expectedStorage.password ||
       edge.pathname !== "/functions/v1/woodland-management") {
     throw Error("Use the Edge Function directly on the isolated Supabase QA project");
   }
 
   const manager = required("WOODLAND_QA_MANAGER_TOKEN");
   const owner = required("WOODLAND_QA_OWNER_TOKEN");
-  const call = async (action: string, token: string | null, data?: object, id?: string, expected = 200) => {
+  const call = async (action: string, token: string | null, data?: object, id?: string, expected = 200, filters: Record<string,string> = {}) => {
     const url = new URL(edge);
     url.searchParams.set("action", action);
     if (id) url.searchParams.set("id", id);
+    for (const [name, value] of Object.entries(filters)) url.searchParams.set(name, value);
     const headers = new Headers(token ? { Authorization: "Bearer " + token } : {});
     if (data && !(data instanceof FormData)) headers.set("Content-Type", "application/json");
     const response = await fetch(url, {
       method: data ? "POST" : "GET",
+      redirect: "error",
       headers,
       body: data instanceof FormData ? data : data ? JSON.stringify(data) : undefined,
     });
@@ -47,10 +52,10 @@ Deno.test("isolated hosted showroom flow with manager and owner sessions", async
     const publicUrl = new URL(signed);
     publicUrl.pathname = publicUrl.pathname.replace("/object/sign/", "/object/public/");
     publicUrl.search = "";
-    const plain = await fetch(publicUrl);
+    const plain = await fetch(publicUrl, { redirect: "error" });
     assert(!plain.ok, "Storage object was publicly readable");
     await plain.body?.cancel();
-    const permitted = await fetch(signed);
+    const permitted = await fetch(signed, { redirect: "error" });
     assertEquals(permitted.status, 200);
     assert(permitted.headers.get("Content-Type")?.startsWith(contentType));
     return new Uint8Array(await permitted.arrayBuffer());
@@ -75,8 +80,9 @@ Deno.test("isolated hosted showroom flow with manager and owner sessions", async
   })).json();
   assertEquals((await detail(id)).order.fabric_code, "QA-FABRIC");
 
-  for (const kind of ["inspiration", "fabric"]) {
-    const attachment = crypto.randomUUID();
+  const attachments = { inspiration: crypto.randomUUID(), fabric: crypto.randomUUID() };
+  for (const kind of ["inspiration", "fabric"] as const) {
+    const attachment = attachments[kind];
     const form = new FormData();
     form.append("kind", kind);
     form.append("attachment", attachment);
@@ -86,7 +92,16 @@ Deno.test("isolated hosted showroom flow with manager and owner sessions", async
     const {url} = await (await call("showroom_photo", manager, undefined, attachment)).json();
     assertEquals(await checkPrivate(url, "woodland-order-photos", "image/png"), fixturePhoto);
   }
-  await call("showroom_save", manager, {id, operation:"confirm", version:edited.version});
+  const fabricQueue = async () => (await (await call(
+    "showroom_orders", manager, undefined, undefined, 200, { view: "fabric", q: qa },
+  )).json()).orders as { id: string; fabric_photo: string }[];
+  assertEquals((await fabricQueue()).find(order => order.id === id)?.fabric_photo, attachments.fabric);
+  const bought = await (await call("showroom_save", manager, {
+    id, operation: "fabric_bought", version: edited.version,
+  })).json();
+  assertEquals((await detail(id)).order.fabric_bought, true);
+  assert(!(await fabricQueue()).some(order => order.id === id), "Bought fabric stayed in the procurement queue");
+  await call("showroom_save", manager, {id, operation:"confirm", version:bought.version});
   await call("submit_payment", manager, {
     order_id:id, reference:qa, method:"Cash", amount_kes:250, payment_date:new Intl.DateTimeFormat("sv-SE",{timeZone:"Africa/Nairobi"}).format(new Date()),
   });
@@ -118,4 +133,7 @@ Deno.test("isolated hosted showroom flow with manager and owner sessions", async
   const {url} = await (await call("showroom_receipt_document", manager, undefined, receipt)).json();
   const pdf = await checkPrivate(url, "woodland-order-receipts", "application/pdf");
   assertEquals(new TextDecoder().decode(pdf.subarray(0, 5)), "%PDF-");
+  const repeat = await (await call("showroom_receipt_document", owner, undefined, receipt)).json();
+  assertEquals(new URL(repeat.url).pathname, new URL(url).pathname);
+  assertEquals(await checkPrivate(repeat.url, "woodland-order-receipts", "application/pdf"), pdf);
 });
