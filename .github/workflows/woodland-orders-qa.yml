@@ -52,11 +52,31 @@ jobs:
         run: |
           set -euo pipefail
           qa="$RUNNER_TEMP/woodland-orders-ci"
-          if ! supabase --workdir "$qa" start >"$RUNNER_TEMP/woodland-stack.log" 2>&1; then
+          if ! supabase --workdir "$qa" start --exclude edge-runtime,studio,imgproxy,realtime,logflare,vector >"$RUNNER_TEMP/woodland-stack.log" 2>&1; then
             printf '{"stack":"failed","integration":"not run"}\n' > qa-report/result.json
             echo 'Supabase stack failed to start or apply the migrations.'
             exit 1
           fi
+      - name: Serve Orders against the runner database
+        shell: bash
+        run: |
+          set -euo pipefail
+          qa="$RUNNER_TEMP/woodland-orders-ci"
+          db_host=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' supabase_db_woodland-orders-ci)
+          [[ "$db_host" =~ ^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)[0-9.]+$ ]] || exit 1
+          printf 'WOODLAND_QA_DB_HOST=%s\n' "$db_host" > "$qa/edge-qa.env"
+          supabase --workdir "$qa" functions serve woodland-management --env-file "$qa/edge-qa.env" >"$RUNNER_TEMP/woodland-edge.log" 2>&1 &
+          edge_pid=$!
+          for attempt in {1..35}; do
+            code=$(curl --max-time 5 --silent --output /dev/null --write-out '%{http_code}' \
+              'http://127.0.0.1:54321/functions/v1/woodland-management?action=showroom_staff' || true)
+            if [[ "$code" == "401" ]]; then exit 0; fi
+            kill -0 "$edge_pid" 2>/dev/null || break
+            sleep 2
+          done
+          printf '{"stack":"ready","migrations":"applied","edge":"not ready"}\n' > qa-report/result.json
+          echo 'The isolated Edge Function did not answer its readiness probe.'
+          exit 1
       - name: Run authenticated Orders suite with sanitized HTTP diagnostics
         run: node supabase/tests/ci/run.mjs
       - name: Browser smoke test against local services

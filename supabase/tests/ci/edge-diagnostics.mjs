@@ -5,8 +5,20 @@ const file = join(process.argv[2],"supabase/functions/woodland-management/index.
 const source = await readFile(file,"utf8");
 const redirect = 'return Response.redirect("https://woodland-management-dashboard.vercel.app/",302);';
 const handler = 'console.error("Woodland dashboard API error:",String(e));';
-if (!source.includes(redirect) || !source.includes(handler)) throw Error("QA instrumentation anchors missing");
+const database = 'const CONNECTION=Deno.env.get("SUPABASE_DB_URL")||"";';
+if (!source.includes(redirect) || !source.includes(handler) || !source.includes(database)) {
+  throw Error("QA instrumentation anchors missing");
+}
 await writeFile(file,source.replace(redirect,'return reply({error:"QA endpoint requires an action"},404);')
+  .replace(database,`
+    const databaseUrl = new URL(Deno.env.get("SUPABASE_DB_URL") || "");
+    const databaseHost = Deno.env.get("WOODLAND_QA_DB_HOST") || "";
+    if (!/^(10\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.)[0-9.]+$/.test(databaseHost)) {
+      throw Error("QA requires an isolated Docker database address");
+    }
+    databaseUrl.hostname = databaseHost;
+    const CONNECTION = databaseUrl.href;
+  `)
   .replace(handler,`
     const failure = e as { code?: string; message?: string };
     const code = /^[A-Z0-9_]{1,18}$/.test(failure?.code || "") ? failure.code : "unknown";
