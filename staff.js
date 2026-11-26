@@ -1113,6 +1113,25 @@ function selectTab(tab) {
 
 for (const button of document.querySelectorAll("nav button"))
   button.onclick = () => selectTab(button.dataset.tab);
+const showroomViewMessages = {
+  all: "Showroom order records and search will be available after activation.",
+  custom: "Custom order records and furniture specifications will be available after activation.",
+  ready_made: "Showroom ready-made purchase records will be available after activation. The existing Ready Mades section is available in the sidebar.",
+  repair: "Showroom repair requests will be available after activation.",
+  fabric: "Outstanding fabric purchases from showroom orders will be available after activation.",
+  production: "Showroom production stages and timelines will be available after activation.",
+  receipts: "Showroom deposits, payment approvals and receipt issuance will be available after activation. The existing Payments & Receipts section is available in the sidebar.",
+};
+const showroomViews = document.querySelectorAll("[data-order-view]");
+for (const button of showroomViews) {
+  button.onclick = () => {
+    for (const view of showroomViews)
+      view.setAttribute("aria-pressed", String(view === button));
+    $("showroom-view-title").textContent = button.textContent;
+    $("showroom-view-message").textContent = showroomViewMessages[button.dataset.orderView];
+  };
+}
+$("showroom-new").onclick = () => $("showroom-dialog").showModal();
 for (const id of ["all-attention", "open-conversations", "notifications"])
   $(id).onclick = () => selectTab("handoffs");
 $("nav-open").onclick = () =>
