@@ -95,6 +95,12 @@ try {
         ["isolated endpoint guard", /Use the Edge Function directly on the isolated Supabase QA project/],
       ];
       report.diagnostic = diagnostics.find(([,pattern])=>pattern.test(output))?.[0] || "unclassified test failure";
+      const edgeLog = spawnSync("docker", ["logs","--tail","150","supabase_edge_runtime_woodland-orders-ci"], {
+        encoding:"utf8", stdio:["ignore","pipe","pipe"], maxBuffer: 1024 * 1024,
+      });
+      const edge = ((edgeLog.stderr || "") + "\n" + (edgeLog.stdout || ""))
+        .match(/QA_EDGE (?:[A-Z0-9_]+|unknown) (?:[a-z_]+|unknown)/g);
+      if (edge?.length) report.edgeDiagnostics = [...new Set(edge)].slice(-8);
       throw Error();
     }
     stage = "verify notifications stayed held";

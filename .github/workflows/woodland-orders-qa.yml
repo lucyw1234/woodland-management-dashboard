@@ -45,6 +45,7 @@ jobs:
           cp supabase/migrations/2026112523*_showroom_*.sql "$qa/supabase/migrations/"
           mkdir -p "$qa/supabase/functions"
           cp -R supabase/functions/woodland-management "$qa/supabase/functions/"
+          node supabase/tests/ci/edge-diagnostics.mjs "$qa"
           mkdir -p qa-report
       - name: Start local Supabase services and apply migrations
         shell: bash
