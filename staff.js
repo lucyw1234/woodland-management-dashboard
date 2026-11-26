@@ -1165,6 +1165,10 @@ $("forgot-password").onclick = async () => {
   }
 };
 const hash = new URLSearchParams(location.hash.slice(1));
+const query = new URLSearchParams(location.search);
+if (hash.has("error") || query.has("error")) {
+  $("authmsg").textContent = "Sign-in link failed. Return to your sign-in method and try again.";
+}
 if (hash.get("type") === "recovery")
   $("recovery-panel").classList.remove("hide");
 sb.auth.onAuthStateChange((event) => {
@@ -1204,6 +1208,24 @@ $("signin").onclick = async () => {
     return;
   }
   await refresh();
+};
+$("signin-google").onclick = async () => {
+  const button = $("signin-google");
+  button.disabled = true;
+  $("authmsg").textContent = "";
+  try {
+    const { error } = await sb.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: new URL("/staff.html", location.origin).href,
+        queryParams: { prompt: "select_account" },
+      },
+    });
+    if (error) throw error;
+  } catch {
+    $("authmsg").textContent = "Unable to start Google sign-in. Try again or sign in with your password.";
+    button.disabled = false;
+  }
 };
 $("register").onclick = async () => {
   const email = $("email").value.trim().toLowerCase(),
