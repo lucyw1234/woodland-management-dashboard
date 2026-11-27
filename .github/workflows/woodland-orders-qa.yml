@@ -80,7 +80,7 @@ jobs:
           printf '{"stack":"ready","migrations":"applied","edge":"not ready"}\n' > release-candidate/qa-report/result.json
           echo 'The isolated Edge Function did not answer its readiness probe.'
           exit 1
-      - name: Run authenticated Orders and receipt checks
+      - name: Run authenticated Orders and legacy receipt compatibility checks
         working-directory: release-candidate
         run: node ../supabase/tests/ci/run.mjs
       - name: Desktop and mobile smoke tests against local services

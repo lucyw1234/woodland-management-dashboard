@@ -88,9 +88,9 @@ try {
     }
     if (!process.env.WOODLAND_QA_ORDERS_OFF && !process.env.WOODLAND_QA_FINANCE_OFF) {
       stage = "verify legacy balances and receipt compatibility";
-      const legacyFinance = postgres("select total_price_kes || ':' || balance_kes from woodland.verified_order_balances where order_id='" + legacy + "'::uuid;");
-      if (legacyFinance !== "1200.00:950.00") throw Error("Legacy balance changed");
-      postgres("update woodland.receipts set status='issued' where order_id='" + legacy + "'::uuid; "
+      const legacyFinance = postgres("select total_price_kes=1200 and balance_kes=950 from woodland.verified_order_balances where order_id='" + legacy + "'::uuid;");
+      if (legacyFinance !== "t") throw Error("Legacy balance changed");
+      postgres("update woodland.receipts set status='issued', approved_at=now(), approved_by=(select id from woodland.staff_accounts where role='owner' limit 1) where order_id='" + legacy + "'::uuid; "
         + "update woodland.receipts set status='failed' where order_id='" + legacy + "'::uuid;");
       if (postgres("select status from woodland.receipts where order_id='" + legacy + "'::uuid;") !== "failed") throw Error("Legacy issued receipt behavior changed");
       postgres(`do $$ begin
