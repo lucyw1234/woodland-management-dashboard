@@ -463,19 +463,25 @@ function renderEditProductPhotos(product) {
   });
   container.append(thumbs, element("p", "These photos are already saved. Choosing new files will add photos, not replace the existing ones.", "muted"));
 }
+let productPage = 1;
+let productSearch = "";
+let productRequest = 0;
 async function showProducts() {
-  $("rc").textContent = "—";
-  const data = await api("products");
-  const draftCount = data.products.filter(
-    (product) => product.catalog_approved === false,
-  ).length;
-  const isLimited =
-    data.products.length < Number($("pc").textContent) ||
-    data.products.length >= 100;
-  $("rc").textContent = isLimited ? "≥" + draftCount : draftCount;
-  $("review-detail").textContent = isLimited
-    ? "Drafts in latest results"
-    : "Catalogue drafts";
+  const request = ++productRequest;
+  const params = new URLSearchParams({page:String(productPage),q:productSearch,filter:$("product-filter").value});
+  const data = await api("products&"+params);
+  if (request !== productRequest) return;
+  if (!Number.isInteger(data.page)) throw Error("Product search is unavailable.");
+  if (!data.products.length && productPage > 1) {
+    productPage = 1;
+    return showProducts();
+  }
+  $("rc").textContent = data.draft_count;
+  $("review-detail").textContent = "Catalogue drafts";
+  $("product-page-label").textContent = "Page "+data.page;
+  $("product-prev").disabled = data.page <= 1;
+  $("product-next").disabled = !data.has_more;
+  $("product-pages").classList.toggle("hide", data.page <= 1 && !data.has_more);
   $("productlist").replaceChildren();
   for (const product of data.products) {
     const card = element("article", null, "item");
@@ -545,7 +551,29 @@ async function showProducts() {
     $("productlist").append(card);
   }
   if (!data.products.length)
-    $("productlist").append(element("p", "No products yet.", "muted"));
+    $("productlist").append(element("p", "No matching products.", "muted"));
+}
+$("product-search-form").addEventListener("submit", event => {
+  event.preventDefault();
+  productSearch = $("product-search").value.trim();
+  productPage = 1;
+  void showProducts().catch(showError);
+});
+$("product-filter").addEventListener("change", () => {
+  productPage = 1;
+  void showProducts().catch(showError);
+});
+for (const [id,delta] of [["product-prev",-1],["product-next",1]]) {
+  $(id).addEventListener("click", () => {
+    productPage += delta;
+    $("product-prev").disabled = $("product-next").disabled = true;
+    void showProducts().catch(error => {
+      productPage -= delta;
+      $("product-prev").disabled = productPage <= 1;
+      $("product-next").disabled = false;
+      showError(error);
+    });
+  });
 }
 async function showReadyMades() {
   const { ready_mades: records } = await api("ready_mades");
