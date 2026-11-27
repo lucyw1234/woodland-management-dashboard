@@ -20,7 +20,7 @@ const request=(url,{token,key,data}={})=>fetch(url,{
   body:data?JSON.stringify(data):undefined,
 });
 async function closeServer(){
-  if(!server || server.exitCode!==null)return;
+  if(!server || server.exitCode!==null || server.signalCode!==null)return;
   const exited=new Promise(resolve=>server.once("exit",resolve));
   server.kill("SIGTERM");
   await exited;
@@ -111,6 +111,7 @@ try{
     const view=await request(edge+"/?action=products",{token});
     assert.equal(view.status,200);
     const products=(await view.json()).products;
+    stage="compare signed image bytes and deny unsigned reads";
     for(const [checksum,id] of drafts){
       const draft=products.find(row=>row.id===id);
       assert(draft && !draft.catalog_approved && !draft.ai_visible);

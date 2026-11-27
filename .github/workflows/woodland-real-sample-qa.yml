@@ -87,3 +87,4 @@ jobs:
           fi
           rm -f "$RUNNER_TEMP/woodland-sample.json" "$RUNNER_TEMP/woodland-rendezvous.json" "$RUNNER_TEMP/woodland-relay.pid"
           supabase --workdir "$RUNNER_TEMP/woodland-orders-ci" stop --no-backup >/dev/null 2>&1 || true
+
