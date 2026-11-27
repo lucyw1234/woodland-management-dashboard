@@ -87,6 +87,23 @@ try {
       throw Error();
     }
     if (!process.env.WOODLAND_QA_ORDERS_OFF && !process.env.WOODLAND_QA_FINANCE_OFF) {
+      stage = "verify legacy balances and receipt compatibility";
+      const legacyFinance = postgres("select total_price_kes || ':' || balance_kes from woodland.verified_order_balances where order_id='" + legacy + "'::uuid;");
+      if (legacyFinance !== "1200.00:950.00") throw Error("Legacy balance changed");
+      postgres("update woodland.receipts set status='issued' where order_id='" + legacy + "'::uuid; "
+        + "update woodland.receipts set status='failed' where order_id='" + legacy + "'::uuid;");
+      if (postgres("select status from woodland.receipts where order_id='" + legacy + "'::uuid;") !== "failed") throw Error("Legacy issued receipt behavior changed");
+      postgres(`do $$ begin
+        if not exists(select 1 from woodland.receipts where status='issued' and showroom_snapshot is not null) then
+          raise exception 'Missing issued showroom receipt';
+        end if;
+        begin
+          update woodland.receipts set document_url='qa-should-not-change' where status='issued' and showroom_snapshot is not null;
+          raise exception 'Showroom issued receipt was mutable';
+        exception when check_violation then null;
+        end;
+      end $$;`);
+      report.legacyFinance = "passed: furniture-only legacy balance, legacy receipt update, immutable showroom receipt";
       stage = "verify shared customer, ready-made stock and repair relationships";
       const api = async (action, query = {}, body) => {
         const response = await fetch(base + "/functions/v1/woodland-management?" + new URLSearchParams({action, ...query}), {

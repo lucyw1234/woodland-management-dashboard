@@ -24,7 +24,7 @@ jobs:
       - name: Check out exact Orders release candidate
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 54aa40fd0cb74d4ca3d975813c19d4879552f3b8
+          ref: adacb8ffdb8f3c754b1c609ffec7f389f7eb3afb
           path: release-candidate
           persist-credentials: false
       - name: Check container runtime
@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           qa="$RUNNER_TEMP/woodland-orders-ci"
           candidate=$(git -C release-candidate rev-parse HEAD)
-          [[ "$candidate" == '54aa40fd0cb74d4ca3d975813c19d4879552f3b8' ]]
+          [[ "$candidate" == 'adacb8ffdb8f3c754b1c609ffec7f389f7eb3afb' ]]
           mkdir -p release-candidate/qa-report
           printf '{"candidate":"%s"}\n' "$candidate" > release-candidate/qa-report/candidate.json
           mkdir -p "$qa"
