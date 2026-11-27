@@ -1,0 +1,103 @@
+{
+  "name": "Woodland Drive image monitor - draft",
+  "active": false,
+  "nodes": [
+    {
+      "id": "woodland-drive-created",
+      "name": "New Drive image",
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyHour"
+            }
+          ]
+        },
+        "triggerOn": "specificFolder",
+        "folderToWatch": {
+          "__rl": true,
+          "value": "={{ $vars.WOODLAND_DRIVE_APPROVED_FOLDER_ID }}",
+          "mode": "id"
+        },
+        "event": "fileCreated",
+        "options": {}
+      }
+    },
+    {
+      "id": "woodland-drive-revised",
+      "name": "Revised Drive image",
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyHour"
+            }
+          ]
+        },
+        "triggerOn": "specificFolder",
+        "folderToWatch": {
+          "__rl": true,
+          "value": "={{ $vars.WOODLAND_DRIVE_APPROVED_FOLDER_ID }}",
+          "mode": "id"
+        },
+        "event": "fileUpdated",
+        "options": {}
+      }
+    },
+    {
+      "id": "woodland-build-import-plan",
+      "name": "Validate and batch queued images",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const folder = $vars.WOODLAND_DRIVE_APPROVED_FOLDER_ID;\nif (!/^[A-Za-z0-9_-]{15,120}$/.test(folder ?? \"\")) throw Error(\"Approved Drive folder is not configured\");\nconst accepted = new Set([\"image/jpeg\", \"image/png\", \"image/webp\"]);\nconst files = new Map();\nfor (const {json: file} of $input.all()) {\n  if (file.trashed || !file.parents?.includes(folder) || !accepted.has(file.mimeType)) continue;\n  if (!/^[A-Za-z0-9_-]{15,120}$/.test(file.id ?? \"\") || typeof file.name !== \"string\" || !file.name.trim()) continue;\n  const revision = String(file.headRevisionId || file.version || file.md5Checksum || file.modifiedTime || \"\");\n  if (!revision || revision.length > 120) continue;\n  files.set(file.id, {id: file.id, name: file.name.trim().slice(0, 240), revision});\n}\nconst items = [...files.values()];\nconst batches = [];\nfor (let offset = 0; offset < items.length; offset += 25) {\n  batches.push({json: {folder_id: folder, files: items.slice(offset, offset + 25)}});\n}\nreturn batches;"
+      }
+    }
+  ],
+  "connections": {
+    "New Drive image": {
+      "main": [
+        [
+          {
+            "node": "Validate and batch queued images",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Revised Drive image": {
+      "main": [
+        [
+          {
+            "node": "Validate and batch queued images",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false
+  }
+}

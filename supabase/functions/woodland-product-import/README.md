@@ -10,3 +10,9 @@ The five MCP actions keep the existing Supabase staff sign-in. Managers can read
 4. Before rollout, test the legacy folder and Joe's folder with their authorized accounts. Verify a file from outside the approved folder is rejected, and that creating a draft leaves price, approval and publication untouched.
 
 For dashboard uploads, use Products and choose JPEG, PNG or WebP files up to 4 MB each on the draft form.
+
+## Folder monitoring draft
+
+Import the inactive `n8n/woodland-drive-image-monitor.json` into a QA workspace after an approved Google Drive OAuth or service account connection is available. Set the workflow's approved-folder variable, attach the credential to both triggers, and test upload and revision events with disposable JPEG, PNG, and WebP files. The draft makes validated queue batches. Delivery into the importer requires a scoped server-side authentication design. Keep the workflow inactive until that connection and the visual review step pass end to end.
+
+The Ready-Made association migration prepares a staff-only database operation to link an existing open stock row to an approved catalog product with verified availability. An association does not change the item's stock status or publish a draft. Dashboard integration and isolated end-to-end testing are required before rollout.
