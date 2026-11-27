@@ -78,14 +78,15 @@ try{
     assert(fixture.review.group_suggestions.every(group=>group.review_required===true));
     const reviewByHash=new Map();
     const drafts=new Map();
-    const job=await call("/queue",{files:photos.map((_,i)=>({id:"qa-photo-"+i,name:"sample-"+i+".jpg",revision:"1"}))});
+    stage="queue imported sample with synthetic source identities";
+    const job=await call("/queue",{files:photos.map((_,i)=>({id:"synthetic-real-photo-"+i,name:"sample-"+i+".jpg",revision:"1"}))});
     assert(job.ok);
     for(let i=0;i<photos.length;i++){
       const photo=photos[i];
       if(!reviewByHash.has(hashes[i]))reviewByHash.set(hashes[i],"photo_"+(reviewByHash.size+1));
       const observation=fixture.review.observations.find(row=>row.ref===reviewByHash.get(hashes[i]));
       assert(observation);
-      const args={job_id:job.job_id,file_id:"qa-photo-"+i,name:"QA sample "+observation.ref,category:observation.furniture_type,
+      const args={job_id:job.job_id,file_id:"synthetic-real-photo-"+i,name:"QA sample "+observation.ref,category:observation.furniture_type,
         description:[...observation.visible_colours,...observation.shape_features,...observation.upholstery_features].join(", "),
         mime_type:photo.mime,image_base64:photo.bytes};
       stage="import real photo bytes and collapse exact duplicates";
@@ -98,7 +99,7 @@ try{
       assert(replay.ok && replay.duplicate && replay.product_id===imported.product_id);
     }
     stage="verify changed source is flagged";
-    const revised=await queue("qa-photo-0","2");
+    const revised=await queue("synthetic-real-photo-0","2");
     const revisedStatus=await call("/job?id="+revised.job_id);
     assert.match(revisedStatus.items[0].error_message,/revision changed/);
     stage="verify draft privacy and exclusion from the agent catalog predicate";
