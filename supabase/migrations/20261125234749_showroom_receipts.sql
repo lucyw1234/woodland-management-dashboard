@@ -66,4 +66,5 @@ end;
 $$;
 
 create trigger protect_issued_receipt before update or delete on woodland.receipts
-for each row when (old.status='issued') execute function woodland.protect_issued_receipt();
+for each row when (old.status='issued' and old.showroom_snapshot is not null)
+execute function woodland.protect_issued_receipt();
