@@ -88,9 +88,13 @@ export async function smoke(base, key, staff, feature = "") {
         await page.locator('nav [data-tab="fundi_management"]').click();
         check="fill assignment";
         const assignment=page.locator("#fundi_management-list form");
+        check="select assignment order";
         await assignment.getByLabel("Order",{exact:true}).selectOption({label:"QA-OPERATION"});
+        check="fill worker";
         await assignment.getByLabel("Worker name").fill("QA Worker");
+        check="fill responsibility";
         await assignment.getByLabel("Production responsibility").fill("Seat upholstery");
+        check="select production step";
         await assignment.getByLabel("Production step").selectOption({label:"QA upholstery"});
         check="save assignment";
         await assignment.getByRole("button",{name:"Save assignment"}).click();

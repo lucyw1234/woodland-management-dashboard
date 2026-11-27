@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f08fd02125681ac8ea4cd2a12d0e4f8a0a59ef7f
+          ref: 8fef0d51c478fea54b0b54f47e2ea5e1ab38f50d
           path: operations-candidate
           persist-credentials: false
       - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb
