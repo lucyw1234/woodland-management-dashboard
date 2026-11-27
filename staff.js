@@ -990,19 +990,22 @@ async function operationalTrackingForm(id, target) {
   const date=element("input");
   date.type="datetime-local";
   date.required=true;
-  const field=(text,control)=>{
+  const field=(text,control,key)=>{
+    const holder=element("div");
     const label=element("label",text);
-    label.append(control);
-    return label;
+    control.id=id+"-"+key;
+    label.htmlFor=control.id;
+    holder.append(label,control);
+    return holder;
   };
-  form.append(element("h3",fundi?"Assign fundi":"Schedule delivery"),field("Order",order));
+  form.append(element("h3",fundi?"Assign fundi":"Schedule delivery"),field("Order",order,"order"));
   if(fundi){
     const available=()=>fillSelect(step,steps.filter(row=>row.order_id===order.value),"No linked production step");
     order.addEventListener("change",available);
     available();
-    form.append(field("Worker name",worker),field("Production responsibility",responsibility),field("Production step",step));
+    form.append(field("Worker name",worker,"worker"),field("Production responsibility",responsibility,"responsibility"),field("Production step",step,"step"));
   }else{
-    form.append(field("Delivery date and time (Nairobi)",date));
+    form.append(field("Delivery date and time (Nairobi)",date,"date"));
   }
   const save=element("button",fundi?"Save assignment":"Save delivery");
   save.type="submit";
