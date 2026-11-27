@@ -1,0 +1,67 @@
+name: Woodland Products pagination QA
+on:
+  push:
+    branches: [codex/woodland-orders-actions-qa]
+    paths: [.github/workflows/woodland-product-pagination-qa.yml]
+permissions:
+  contents: read
+jobs:
+  catalogue:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 8e63ae11ce39d53a0716d01342b95774a10a99b3
+          path: release-candidate
+          persist-credentials: false
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb
+        with:
+          version: 2.95.4
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        with:
+          deno-version: v2.5.6
+      - name: Start isolated stack
+        run: |
+          set -euo pipefail
+          qa="$RUNNER_TEMP/woodland-orders-ci"
+          mkdir -p "$qa" release-candidate/qa-report
+          supabase --workdir "$qa" init
+          sed -i 's/^project_id = .*/project_id = "woodland-orders-ci"/' "$qa/supabase/config.toml"
+          mkdir -p "$qa/supabase/migrations"
+          cp supabase/tests/ci/schema-baseline.sql "$qa/supabase/migrations/20261125000000_catalogue_qa.sql"
+          printf '\ninsert into storage.buckets(id,name,public) values (\x27woodland-order-photos\x27,\x27woodland-order-photos\x27,false),(\x27woodland-order-receipts\x27,\x27woodland-order-receipts\x27,false);\n' >> "$qa/supabase/migrations/20261125000000_catalogue_qa.sql"
+          supabase --workdir "$qa" start --exclude edge-runtime,studio,imgproxy,realtime,logflare,vector >"$RUNNER_TEMP/stack.log" 2>&1
+          npm install --prefix "$RUNNER_TEMP/woodland-browser" --no-audit --no-fund playwright@1.61.1 @supabase/supabase-js@2.57.0 esbuild@0.25.12
+          "$RUNNER_TEMP/woodland-browser/node_modules/.bin/playwright" install chromium
+      - name: Verify desktop and mobile catalogue
+        env:
+          QA_STAFF_FEATURE: pagination
+          QA_ORDERS: "false"
+          QA_FINANCE: unset
+        run: |
+          set -euo pipefail
+          node supabase/tests/ci/serve-candidate.mjs >"$RUNNER_TEMP/edge.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..35}; do
+            if [[ "$(curl --max-time 4 -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:54329/functions/v1/woodland-management?action=products' || true)" == 401 ]]; then
+              cd release-candidate
+              node ../supabase/tests/ci/run.mjs --browser
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: woodland-catalogue-results
+          path: release-candidate/qa-report/*.json
+          retention-days: 1
+      - name: Remove isolated stack
+        if: always()
+        run: supabase --workdir "$RUNNER_TEMP/woodland-orders-ci" stop --no-backup >/dev/null 2>&1 || true

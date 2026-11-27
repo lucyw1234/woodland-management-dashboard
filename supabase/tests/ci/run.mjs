@@ -49,6 +49,18 @@ try {
       const lead=postgres("insert into woodland.leads(customer_name,phone_e164,whatsapp_jid) values ('QA lead conversion','0712345678','73301@lid') returning id;").split("\n")[0];
       postgres("insert into woodland.customers(full_name,phone) values ('QA existing customer','+254712345678');"
         + "insert into woodland.orders(external_order_id,status,lead_id) values ('QA-LEAD-ORDER','draft','" + lead + "');");
+    } else if(feature === "pagination") {
+      const photo="catalogue-qa/private.png";
+      const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPz8AAAAASUVORK5CYII=","base64");
+      const inserted=await fetch(base+"/storage/v1/object/woodland-product-photos/"+photo,{
+        method:"POST",headers:{Authorization:"Bearer "+status.SERVICE_ROLE_KEY,apikey:status.SERVICE_ROLE_KEY,"Content-Type":"image/png"},body:png,
+      });
+      if(!inserted.ok)throw Error("Private fixture upload failed");
+      await inserted.body?.cancel();
+      postgres(`insert into woodland.products(name,availability,updated_at,image_urls) select 'QA archive '||i,'unverified',now()-i*interval '1 minute',
+        case when i=130 then jsonb_build_array('${photo}'::text) else '[]'::jsonb end from generate_series(1,130) i;
+        insert into woodland.products(name,availability,catalog_approved) values ('QA available catalog','available',true),('QA sold catalog','available',true);
+        insert into woodland.ready_mades(name,status,product_id) select 'QA sold fixture','Sold',id from woodland.products where name='QA sold catalog';`);
     } else if(feature === "products") {
       postgres("insert into woodland.products(name,availability,catalog_approved) values ('QA approved catalog','available',true);"
         + "insert into woodland.ready_mades(name,status) values ('QA open stock','Reserved');");
@@ -66,7 +78,7 @@ try {
     }
     if(feature === "leads" && postgres("select count(*) from woodland.leads l join woodland.orders o on o.lead_id=l.id and o.customer_id=l.customer_id join woodland.customers c on c.id=l.customer_id where o.external_order_id='QA-LEAD-ORDER' and c.full_name='QA existing customer';") !== "1") throw Error("Lead linkage missing");
     if(feature === "products" && postgres("select count(*) from woodland.ready_mades s join woodland.products p on p.id=s.product_id where s.name='QA open stock' and s.status='Reserved' and p.name='QA approved catalog';") !== "1") throw Error("Stock linkage missing");
-    report.browser = feature ? "passed: isolated staff sign-in and " + feature + " relationship through dashboard" : "passed: local Auth sign-in, orders register, search, new order and Fabric to Buy";
+    report.browser = feature==="pagination" ? "passed: desktop and mobile pagination, search, catalogue filters, private photo and edit form" : feature ? "passed: isolated staff sign-in and " + feature + " relationship through dashboard" : "passed: local Auth sign-in, orders register, search, new order and Fabric to Buy";
   } else {
     const legacy = postgres("insert into woodland.orders(status,quoted_total_kes) values ('confirmed',1200) returning id;").split("\n")[0];
     stage = "sign synthetic staff in through local Auth";

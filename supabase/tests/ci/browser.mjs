@@ -31,7 +31,7 @@ export async function smoke(base, key, staff, feature = "") {
         });
         response.writeHead(upstream.status,{"Content-Type":upstream.headers.get("content-type") || "application/json"});
         const body = Buffer.from(await upstream.arrayBuffer());
-        if (feature === "product-sample" && upstream.ok &&
+        if (["product-sample","pagination"].includes(feature) && upstream.ok &&
             ["products","product_previews"].includes(url.searchParams.get("action"))) {
           // Keep the production frontend's HTTPS-only photo validation intact.
           // The Playwright route below serves this synthetic origin from loopback.
@@ -67,14 +67,14 @@ export async function smoke(base, key, staff, feature = "") {
   try {
     browser=await chromium.launch();
     const origin="http://127.0.0.1:"+server.address().port;
-    for (const mobile of feature ? [false] : [false,true]) {
+    for (const mobile of feature && feature !== "pagination" ? [false] : [false,true]) {
       const page=await browser.newPage(mobile ? {viewport:{width:390,height:844},isMobile:true,hasTouch:true} : {});
       page.setDefaultTimeout(12000);
       const external=[];
       await page.route("**/*",async route=>{
         const url=new URL(route.request().url());
         if (url.origin===origin || url.origin===base) return route.continue();
-        if (feature === "product-sample" && url.origin === sampleImageOrigin &&
+        if (["product-sample","pagination"].includes(feature) && url.origin === sampleImageOrigin &&
             url.pathname.startsWith("/storage/v1/object/sign/woodland-product-photos/")) {
           const response=await route.fetch({url:base+url.pathname+url.search,maxRedirects:0});
           return route.fulfill({response});
@@ -86,6 +86,39 @@ export async function smoke(base, key, staff, feature = "") {
       await page.locator("#email").fill(staff.email);
       await page.locator("#password").fill(staff.password);
       await page.locator("#signin").click();
+      if (feature === "pagination") {
+        await page.locator('nav [data-tab="products"]').click();
+        await page.locator("#product-page-label").getByText("Page 1",{exact:true}).waitFor();
+        if(await page.locator("#productlist article").count()!==24)throw Error("Unexpected first page size");
+        await page.locator("#product-next").click();
+        await page.locator("#product-page-label").getByText("Page 2",{exact:true}).waitFor();
+        if(await page.locator("#productlist article").count()!==24)throw Error("Unexpected second page size");
+        await page.locator("#product-prev").click();
+        await page.locator("#product-page-label").getByText("Page 1",{exact:true}).waitFor();
+        await page.locator("#product-filter").selectOption("sold");
+        await page.getByRole("heading",{name:"QA sold catalog",exact:true}).waitFor();
+        if(await page.locator("#productlist article").count()!==1)throw Error("Unexpected sold filter");
+        await page.locator("#product-filter").selectOption("available");
+        await page.getByRole("heading",{name:"QA available catalog",exact:true}).waitFor();
+        if(await page.locator("#productlist article").count()!==1)throw Error("Unexpected available filter");
+        await page.locator("#product-filter").selectOption("approved");
+        await page.getByRole("heading",{name:"QA sold catalog",exact:true}).waitFor();
+        if(await page.locator("#productlist article").count()!==2)throw Error("Unexpected approved filter");
+        await page.locator("#product-filter").selectOption("draft");
+        await page.locator("#product-search").fill("QA archive 130");
+        await page.locator("#product-search-form").getByRole("button",{name:"Search"}).click();
+        const archived=page.locator("#productlist article").filter({hasText:"QA archive 130"});
+        await archived.waitFor();
+        await page.waitForFunction(()=>document.querySelector("#productlist img")?.naturalWidth>0);
+        await archived.getByRole("button",{name:"Edit",exact:true}).click();
+        if(await page.locator("#pname").inputValue()!=="QA archive 130")throw Error("Archived product edit did not open");
+        await page.locator("#product-filter").selectOption("unverified");
+        await archived.waitFor();
+        if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error("Catalogue exceeds the viewport");
+        if(external.length)throw Error("Unexpected external request");
+        await page.close();
+        continue;
+      }
       if (feature === "product-sample") {
         await page.locator('nav [data-tab="products"]').click();
         for(const ref of ["photo_1","photo_2","photo_3"]){
