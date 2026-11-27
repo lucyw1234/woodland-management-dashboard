@@ -2,7 +2,7 @@
 
 ## Production and rollback
 
-- Products pagination application commit: `acaa39977fb3a9a3329b60e68923396858f0454a`, draft PR #21. Isolated desktop/mobile QA: run 45995104323. The production frontend deployment was requested under `dpl_7ubsmKWxVDbY6gk9r5Zq8nKRA7uZ`; verify READY and the production hostname before proceeding.
+- Products pagination application commit: `acaa39977fb3a9a3329b60e68923396858f0454a`, draft PR #21. Isolated desktop/mobile QA: run 45995104323. The production frontend is READY under `dpl_7ubsmKWxVDbY6gk9r5Zq8nKRA7uZ`. The production hostname serves the tested assets (HTTP 200), and an unauthenticated paginated API request returned HTTP 401. Authenticated browser QA was isolated; request a fresh production staff smoke check.
 - Management Edge Function v26 applies only PR #21's Products route delta to live v25. Do not deploy the entire checked-in management file over live. The pre-release Vercel rollback target is `dpl_Ajqu5Zd3rfLErxGdrs2N9DGXFoPh` at `cb7a44c`. The exact v25 source snapshot is in the local encrypted Woodland-Release-Rollback folder, outside Git.
 - Importer v11 handles omitted Drive parents via direct-child verification and stores proper photo arrays. The three-photo pilot passed. Bulk vision is ChatGPT-owned. Workflow `TBPL1GX8fRE6hwVp` now reserves one row and loops after each review packet. Synthetic run 765 passed 3/3/1, repeat 766 was blocked. Preserve execution 763's rows until provider usage is reconciled. Do not restart it from Codex.
 
