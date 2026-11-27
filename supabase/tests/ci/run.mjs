@@ -166,7 +166,8 @@ try {
       : "passed: full Orders, legacy Accounts authorization, showroom Owner authorization, receipt PDF";
     report.notifications = "held";
   }
-} catch {
+} catch (error) {
+  if (/^Ops QA: [a-z A-Z]+ \| [a-z_:0-9,]*$/.test(error?.message ?? "")) report.browserDiagnostic=error.message;
   report.failure = stage;
   process.exitCode = 1;
 }

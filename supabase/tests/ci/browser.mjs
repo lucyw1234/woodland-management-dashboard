@@ -75,21 +75,37 @@ export async function smoke(base, key, staff, feature = "") {
       await page.locator("#password").fill(staff.password);
       await page.locator("#signin").click();
       if (feature === "operations") {
+        const responses=[];
+        page.on("response",response=>{
+          const url=new URL(response.url());
+          const action=url.searchParams.get("action");
+          if(url.origin===origin&&url.pathname==="/api/woodland"&&/^(fundi_management|deliveries|operations_order_options|assign_fundi|schedule_order_delivery)$/.test(action ?? "")){
+            responses.push(action+":"+response.status());
+          }
+        });
+        let check="open Fundi";
+        try {
         await page.locator('nav [data-tab="fundi_management"]').click();
+        check="fill assignment";
         const assignment=page.locator("#fundi_management-list form");
         await assignment.getByLabel("Order",{exact:true}).selectOption({label:"QA-OPERATION"});
         await assignment.getByLabel("Worker name").fill("QA Worker");
         await assignment.getByLabel("Production responsibility").fill("Seat upholstery");
         await assignment.getByLabel("Production step").selectOption({label:"QA upholstery"});
+        check="save assignment";
         await assignment.getByRole("button",{name:"Save assignment"}).click();
         await page.locator("#fundi_management-list").getByText("QA Worker",{exact:true}).waitFor();
+        check="open Deliveries";
         await page.locator('nav [data-tab="deliveries"]').click();
+        check="fill delivery";
         const delivery=page.locator("#deliveries-list form");
         await delivery.getByLabel("Order",{exact:true}).selectOption({label:"QA-OPERATION"});
         const future=new Date(Date.now()+3*86400000).toISOString().slice(0,16);
         await delivery.getByLabel("Delivery date and time (Nairobi)").fill(future);
+        check="save delivery";
         await delivery.getByRole("button",{name:"Save delivery"}).click();
         await page.locator("#deliveries-list article").getByText("QA-OPERATION",{exact:true}).waitFor();
+        } catch { throw Error("Ops QA: "+check+" | "+responses.join(",")); }
         if(external.length) throw Error("External browser request blocked");
         await page.close();
         continue;
