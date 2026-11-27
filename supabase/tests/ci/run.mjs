@@ -86,6 +86,41 @@ try {
       report.diagnostic = diagnostics.find(([,pattern])=>pattern.test(output))?.[0] || "unclassified test failure";
       throw Error();
     }
+    if (!process.env.WOODLAND_QA_ORDERS_OFF && !process.env.WOODLAND_QA_FINANCE_OFF) {
+      stage = "verify shared customer, ready-made stock and repair relationships";
+      const api = async (action, query = {}, body) => {
+        const response = await fetch(base + "/functions/v1/woodland-management?" + new URLSearchParams({action, ...query}), {
+          method: body ? "POST" : "GET", redirect: "error",
+          headers: {Authorization: "Bearer " + tokens.manager, "Content-Type": "application/json"},
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        if (!response.ok) {
+          report.relationshipFailure = action + " HTTP " + response.status;
+          await response.body?.cancel();
+          throw Error("Relationship API request failed");
+        }
+        return response.json();
+      };
+      const {me} = await api("showroom_staff");
+      const customerName = "QA relationship " + suffix;
+      const stockName = "QA stock " + suffix;
+      const stock = postgres("insert into woodland.ready_mades(name) values ('" + stockName + "') returning id;").split("\n")[0];
+      const baseOrder = {operation:"create", platform_source:"walk_in", served_by:me, payment_arrangement:"full", customer_specifications:{}};
+      const custom = await api("showroom_save", {}, {...baseOrder,id:crypto.randomUUID(),sales_type:"custom",customer_name:customerName,customer_phone:"+12025550125",showroom_product:"QA custom frame"});
+      const {order: customOrder} = await api("showroom_order", {id:custom.id});
+      const {customers} = await api("showroom_customers", {q:customerName});
+      if (!customers.some(item=>item.id===customOrder.customer_id)) throw Error("Customer lookup did not return linked customer");
+      const {items} = await api("showroom_stock", {q:stockName});
+      if (!items.some(item=>item.id===stock)) throw Error("Available stock missing");
+      const ready = await api("showroom_save", {}, {...baseOrder,id:crypto.randomUUID(),sales_type:"ready_made",customer_id:customOrder.customer_id,ready_made_id:stock});
+      const repair = await api("showroom_save", {}, {...baseOrder,id:crypto.randomUUID(),sales_type:"repair",customer_id:customOrder.customer_id,showroom_product:"QA repair",customer_specifications:{repair_details:"Replace damaged frame section"}});
+      const {order: readyOrder} = await api("showroom_order", {id:ready.id});
+      const {order: repairOrder} = await api("showroom_order", {id:repair.id});
+      if (readyOrder.ready_made_id!==stock || readyOrder.showroom_product!==stockName ||
+          readyOrder.customer_id!==customOrder.customer_id || repairOrder.customer_id!==customOrder.customer_id ||
+          repairOrder.customer_specifications.repair_details!=="Replace damaged frame section") throw Error("Stored relationship mismatch");
+      report.relationships = "passed: Custom, Ready-Made and Repair linked to the same customer";
+    }
     stage = "verify notifications stayed held";
     if (postgres("select count(*) from woodland.delivery_attempts where status <> 'held';") !== "0") throw Error();
     report.integration = process.env.WOODLAND_QA_ORDERS_OFF ? "passed: Orders off, finance requested, legacy available"

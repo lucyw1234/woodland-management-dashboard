@@ -56,34 +56,39 @@ export async function smoke(base, key, staff) {
   try {
     browser=await chromium.launch();
     const origin="http://127.0.0.1:"+server.address().port;
-    const page=await browser.newPage();
-    page.setDefaultTimeout(12000);
-    const external=[];
-    await page.route("**/*",route=>{
-      const url=new URL(route.request().url());
-      if (url.origin===origin || url.origin===base) return route.continue();
-      external.push(url.origin);
-      return route.abort();
-    });
-    await page.goto(origin+"/staff.html");
-    await page.locator("#email").fill(staff.email);
-    await page.locator("#password").fill(staff.password);
-    await page.locator("#signin").click();
-    await page.locator('nav [data-tab="customers_leads"]').click();
-    await page.locator("#customers_leads").waitFor({state:"visible"});
-    await page.locator('nav [data-tab="orders"]').click();
-    await page.locator("#showroom-results").getByRole("table").waitFor();
-    await page.locator("#showroom-legacy summary").click();
-    await page.locator("#orders-list").getByText("QA-LEGACY", {exact:true}).waitFor();
-    await page.locator("#showroom-search").fill("QA");
-    await page.locator("#showroom-results").getByRole("table").waitFor();
-    await page.getByRole("button",{name:"Fabric to Buy",exact:true}).click();
-    await page.getByText("No matching orders.",{exact:true}).waitFor();
-    await page.getByRole("button",{name:"New Order",exact:true}).click();
-    await page.getByRole("button",{name:"Custom / New Order",exact:true}).click();
-    await page.getByLabel("Measurement type").selectOption("custom");
-    await page.getByLabel("Custom dimensions").waitFor();
-    if (external.length) throw Error("External browser request blocked");
+    for (const mobile of [false,true]) {
+      const page=await browser.newPage(mobile ? {viewport:{width:390,height:844},isMobile:true,hasTouch:true} : {});
+      page.setDefaultTimeout(12000);
+      const external=[];
+      await page.route("**/*",route=>{
+        const url=new URL(route.request().url());
+        if (url.origin===origin || url.origin===base) return route.continue();
+        external.push(url.origin);
+        return route.abort();
+      });
+      await page.goto(origin+"/staff.html");
+      await page.locator("#email").fill(staff.email);
+      await page.locator("#password").fill(staff.password);
+      await page.locator("#signin").click();
+      if(mobile) await page.locator("#nav-open").click();
+      await page.locator('nav [data-tab="customers_leads"]').click();
+      await page.locator("#customers_leads").waitFor({state:"visible"});
+      if(mobile) await page.locator("#nav-open").click();
+      await page.locator('nav [data-tab="orders"]').click();
+      await page.locator("#showroom-results").getByRole("table").waitFor();
+      await page.locator("#showroom-legacy summary").click();
+      await page.locator("#orders-list").getByText("QA-LEGACY", {exact:true}).waitFor();
+      await page.locator("#showroom-search").fill("QA");
+      await page.locator("#showroom-results").getByRole("table").waitFor();
+      await page.getByRole("button",{name:"Fabric to Buy",exact:true}).click();
+      await page.getByText("No matching orders.",{exact:true}).waitFor();
+      await page.getByRole("button",{name:"New Order",exact:true}).click();
+      await page.getByRole("button",{name:"Custom / New Order",exact:true}).click();
+      await page.getByLabel("Measurement type").selectOption("custom");
+      await page.getByLabel("Custom dimensions").waitFor();
+      if (external.length) throw Error("External browser request blocked");
+      await page.close();
+    }
   } finally {
     try {await browser?.close();}
     finally {await new Promise(resolve=>server.close(resolve));}

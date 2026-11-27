@@ -83,7 +83,7 @@ jobs:
       - name: Run authenticated Orders and receipt checks
         working-directory: release-candidate
         run: node ../supabase/tests/ci/run.mjs
-      - name: Browser smoke test against local services
+      - name: Desktop and mobile smoke tests against local services
         if: success()
         working-directory: release-candidate
         run: |
