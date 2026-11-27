@@ -40,11 +40,23 @@ try {
     staff.push({role,email,password});
   }
   if (browserMode) {
-    postgres("insert into woodland.orders(external_order_id,status,quoted_total_kes) values ('QA-LEGACY','draft',1200);");
+    const feature = process.env.QA_STAFF_FEATURE || "";
+    if(feature === "leads") {
+      const lead=postgres("insert into woodland.leads(customer_name,phone_e164,whatsapp_jid) values ('QA lead conversion','0712345678','73301@lid') returning id;").split("\n")[0];
+      postgres("insert into woodland.customers(full_name,phone) values ('QA existing customer','+254712345678');"
+        + "insert into woodland.orders(external_order_id,status,lead_id) values ('QA-LEAD-ORDER','draft','" + lead + "');");
+    } else if(feature === "products") {
+      postgres("insert into woodland.products(name,availability,catalog_approved) values ('QA approved catalog','available',true);"
+        + "insert into woodland.ready_mades(name,status) values ('QA open stock','Reserved');");
+    } else {
+      postgres("insert into woodland.orders(external_order_id,status,quoted_total_kes) values ('QA-LEGACY','draft',1200);");
+    }
     stage = "browser sign-in and order screens";
     const { smoke } = await import("./browser.mjs");
-    await smoke(base, status.ANON_KEY, staff[0]);
-    report.browser = "passed: local Auth sign-in, orders register, search, new order and Fabric to Buy";
+    await smoke(base, status.ANON_KEY, staff[0], feature);
+    if(feature === "leads" && postgres("select count(*) from woodland.leads l join woodland.orders o on o.lead_id=l.id and o.customer_id=l.customer_id join woodland.customers c on c.id=l.customer_id where o.external_order_id='QA-LEAD-ORDER' and c.full_name='QA existing customer';") !== "1") throw Error("Lead linkage missing");
+    if(feature === "products" && postgres("select count(*) from woodland.ready_mades s join woodland.products p on p.id=s.product_id where s.name='QA open stock' and s.status='Reserved' and p.name='QA approved catalog';") !== "1") throw Error("Stock linkage missing");
+    report.browser = feature ? "passed: isolated staff sign-in and " + feature + " relationship through dashboard" : "passed: local Auth sign-in, orders register, search, new order and Fabric to Buy";
   } else {
     const legacy = postgres("insert into woodland.orders(status,quoted_total_kes) values ('confirmed',1200) returning id;").split("\n")[0];
     stage = "sign synthetic staff in through local Auth";

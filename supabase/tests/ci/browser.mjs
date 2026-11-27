@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 
-export async function smoke(base, key, staff) {
+export async function smoke(base, key, staff, feature = "") {
   if (base !== "http://127.0.0.1:54329") throw Error("Unexpected Auth origin");
   const deps = join(process.env.RUNNER_TEMP, "woodland-browser");
   const require = createRequire(join(deps, "package.json"));
@@ -20,9 +20,13 @@ export async function smoke(base, key, staff) {
   const server = createServer(async (request,response)=>{
     try {
       const url = new URL(request.url,"http://127.0.0.1");
-      if (url.pathname === "/api/woodland" && request.method === "GET" && url.searchParams.has("action")) {
+      if (url.pathname === "/api/woodland" && ["GET","POST"].includes(request.method) && url.searchParams.has("action")) {
+        const chunks = [];
+        if(request.method === "POST") for await (const chunk of request) chunks.push(chunk);
         const upstream = await fetch(base+"/functions/v1/woodland-management"+url.search, {
-          redirect:"error", headers:{Authorization:request.headers.authorization ?? ""},
+          method:request.method, redirect:"error",
+          headers:{Authorization:request.headers.authorization ?? "", "Content-Type":"application/json"},
+          body:request.method === "POST" ? Buffer.concat(chunks) : undefined,
         });
         response.writeHead(upstream.status,{"Content-Type":upstream.headers.get("content-type") || "application/json"});
         response.end(Buffer.from(await upstream.arrayBuffer()));
@@ -56,7 +60,7 @@ export async function smoke(base, key, staff) {
   try {
     browser=await chromium.launch();
     const origin="http://127.0.0.1:"+server.address().port;
-    for (const mobile of [false,true]) {
+    for (const mobile of feature ? [false] : [false,true]) {
       const page=await browser.newPage(mobile ? {viewport:{width:390,height:844},isMobile:true,hasTouch:true} : {});
       page.setDefaultTimeout(12000);
       const external=[];
@@ -70,6 +74,27 @@ export async function smoke(base, key, staff) {
       await page.locator("#email").fill(staff.email);
       await page.locator("#password").fill(staff.password);
       await page.locator("#signin").click();
+      if (feature === "leads") {
+        await page.locator('nav [data-tab="customers_leads"]').click();
+        const card=page.locator("#customers_leads-list article").filter({hasText:"QA lead conversion"}).first();
+        page.once("dialog",dialog=>dialog.accept());
+        await card.getByRole("button",{name:"Convert to customer"}).click();
+        await card.getByText("Linked to customer",{exact:true}).waitFor();
+        if(external.length) throw Error("External browser request blocked");
+        await page.close();
+        continue;
+      }
+      if (feature === "products") {
+        await page.locator('nav [data-tab="ready_mades"]').click();
+        const card=page.locator("#ready-list article").filter({hasText:"QA open stock"}).first();
+        await card.getByLabel("Approved catalog product").selectOption({label:"QA approved catalog"});
+        page.once("dialog",dialog=>dialog.accept());
+        await card.getByRole("button",{name:"Link catalog product"}).click();
+        await card.getByText("Linked catalog product: QA approved catalog",{exact:true}).waitFor();
+        if(external.length) throw Error("External browser request blocked");
+        await page.close();
+        continue;
+      }
       if(mobile) await page.locator("#nav-open").click();
       await page.locator('nav [data-tab="customers_leads"]').click();
       await page.locator("#customers_leads").waitFor({state:"visible"});

@@ -37,13 +37,15 @@ const edge = spawn("deno", [
   "run", "--no-lock",
   "--allow-net=0.0.0.0:8000,127.0.0.1:54329,127.0.0.1:54322",
   "--allow-env",
-  "release-candidate/supabase/functions/woodland-management/index.ts",
+  join(process.env.QA_CANDIDATE_PATH || "release-candidate", "supabase/functions/woodland-management/index.ts"),
 ], {
   env: { PATH: process.env.PATH, HOME: process.env.HOME,
     SUPABASE_URL: "http://127.0.0.1:54329", SUPABASE_DB_URL: status.DB_URL,
     SUPABASE_PUBLISHABLE_KEY: status.ANON_KEY, SUPABASE_ANON_KEY: status.ANON_KEY,
     SUPABASE_SERVICE_ROLE_KEY: status.SERVICE_ROLE_KEY, WOODLAND_SHOWROOM_ENABLED: process.env.QA_ORDERS ?? "true",
-    ...(process.env.QA_FINANCE === "unset" ? {} : {WOODLAND_SHOWROOM_FINANCE_ENABLED: "true"}) },
+    ...(process.env.QA_FINANCE === "unset" ? {} : {WOODLAND_SHOWROOM_FINANCE_ENABLED: "true"}),
+    WOODLAND_LEAD_CONVERSION_ENABLED: process.env.QA_STAFF_FEATURE === "leads" ? "true" : "false",
+    WOODLAND_READY_MADE_CATALOG_LINK_ENABLED: process.env.QA_STAFF_FEATURE === "products" ? "true" : "false" },
   stdio: ["ignore", "ignore", "ignore"],
 });
 edge.once("exit", (code) => gateway.close(() => process.exit(code || 1)));
