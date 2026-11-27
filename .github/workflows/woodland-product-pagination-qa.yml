@@ -15,7 +15,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 8e63ae11ce39d53a0716d01342b95774a10a99b3
+          ref: acaa39977fb3a9a3329b60e68923396858f0454a
           path: release-candidate
           persist-credentials: false
       - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb
