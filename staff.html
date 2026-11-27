@@ -557,7 +557,28 @@
             <section class="panel tab hide" id="products">
               <h2>Product catalogue</h2>
               <div class="grid catalogue">
-                <div id="productlist"></div>
+                <div>
+                  <form id="product-search-form" class="product-search">
+                    <label for="product-search">Search products</label>
+                    <input id="product-search" type="search" maxlength="100" placeholder="Name, category or description" />
+                    <label for="product-filter">Filter products</label>
+                    <select id="product-filter">
+                      <option value="all">All products</option>
+                      <option value="draft">Draft</option>
+                      <option value="approved">Approved</option>
+                      <option value="available">Available</option>
+                      <option value="sold">Sold stock</option>
+                      <option value="unverified">Unverified</option>
+                    </select>
+                    <button type="submit">Search</button>
+                  </form>
+                  <div id="productlist"></div>
+                  <div class="product-pages hide" id="product-pages" role="navigation" aria-label="Product pages">
+                    <button type="button" id="product-prev">Previous</button>
+                    <span id="product-page-label" aria-live="polite"></span>
+                    <button type="button" id="product-next">Next</button>
+                  </div>
+                </div>
                 <form id="addproduct">
                   <h3 id="product-form-title">Add draft product</h3>
                   <input

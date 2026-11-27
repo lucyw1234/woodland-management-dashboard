@@ -77,8 +77,31 @@ Deno.serve(async(req)=>{
       return reply({handoffs:rows});
     }
     if(req.method==="GET"&&action==="products"){
-      const rows=await query("select id,name,category,description,starting_price_kes,availability,image_urls,published_image_urls,catalog_approved,ai_visible from woodland.products order by updated_at desc limit 100");
-      return reply({products:await cataloguePhotos(rows)});
+      const columns="p.id,p.name,p.category,p.description,p.starting_price_kes,p.availability,p.image_urls,p.published_image_urls,p.catalog_approved,p.ai_visible";
+      if(!u.searchParams.has("page")){
+        const rows=await query("select "+columns+" from woodland.products p order by p.updated_at desc,p.id desc limit 100");
+        return reply({products:await cataloguePhotos(rows)});
+      }
+      const page=Number(u.searchParams.get("page"));
+      const filter=u.searchParams.get("filter")||"all";
+      if(!Number.isSafeInteger(page)||page<1||page>100000||
+        !["all","draft","approved","available","sold","unverified"].includes(filter)){
+        return reply({error:"Invalid catalogue page or filter"},400);
+      }
+      const search=(u.searchParams.get("q")||"").trim().slice(0,100).toLowerCase();
+      const sold="exists(select 1 from woodland.ready_mades s where s.product_id=p.id and s.status='Sold') and not exists(select 1 from woodland.ready_mades s where s.product_id=p.id and s.status in ('Available','Reserved'))";
+      const rows=await query(`select ${columns} from woodland.products p where
+        ($1::text='' or strpos(lower(concat_ws(' ',p.name,p.category,p.description)), $1::text)>0) and
+        case $2::text
+          when 'draft' then not p.catalog_approved
+          when 'approved' then p.catalog_approved
+          when 'available' then p.availability='available' and not (${sold})
+          when 'sold' then ${sold}
+          when 'unverified' then p.availability='unverified'
+          else true
+        end order by p.updated_at desc,p.id desc limit 25 offset $3::integer`,[search,filter,(page-1)*24]);
+      const [counts]=await query("select count(*) filter(where not catalog_approved) as drafts from woodland.products");
+      return reply({products:await cataloguePhotos(rows.slice(0,24)),page,has_more:rows.length>24,draft_count:Number(counts?.drafts??0)});
     }
     if(req.method==="GET"&&action==="ready_mades"){
       const rows=await query("select id,airtable_record_id,name,colour,status,selling_price_kes,date_added,date_sold from woodland.ready_mades order by updated_at desc limit 100");
