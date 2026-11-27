@@ -920,7 +920,7 @@ const operationsViews = {
     action: "fundi_management",
     key: "records",
     heading: (x) => x.worker_name || "Fundi assignment",
-    fields: (x) => [["Order",x.external_order_id || x.order_id],["Role",x.role],["Status",x.status],["Notes",x.notes]],
+    fields: (x) => [["Order",x.external_order_id || x.order_id],["Responsibility",x.role],["Production step",x.step_name],["Status",x.status],["Notes",x.notes]],
     summary: "No fundi assignments exist yet in Supabase. Payment details are restricted pending approval."
   },
   deliveries: {
@@ -972,6 +972,62 @@ $("payment-form").onsubmit=async event=>{
   finally{button.disabled=false;}
 };
 
+async function operationalTrackingForm(id, target) {
+  const fundi=id==="fundi_management";
+  const {orders,steps}=await api("operations_order_options&mode="+(fundi?"fundi":"delivery"));
+  if(!orders.length)return;
+  const form=element("form",null,"item");
+  const order=element("select");
+  order.required=true;
+  fillSelect(order,orders,"Choose an order");
+  const worker=element("input");
+  worker.required=true;
+  worker.maxLength=160;
+  const responsibility=element("input");
+  responsibility.required=true;
+  responsibility.maxLength=200;
+  const step=element("select");
+  const date=element("input");
+  date.type="datetime-local";
+  date.required=true;
+  const field=(text,control,key)=>{
+    const holder=element("div");
+    const label=element("label",text);
+    control.id=id+"-"+key;
+    label.htmlFor=control.id;
+    holder.append(label,control);
+    return holder;
+  };
+  form.append(element("h3",fundi?"Assign fundi":"Schedule delivery"),field("Order",order,"order"));
+  if(fundi){
+    const available=()=>fillSelect(step,steps.filter(row=>row.order_id===order.value),"No linked production step");
+    order.addEventListener("change",available);
+    available();
+    form.append(field("Worker name",worker,"worker"),field("Production responsibility",responsibility,"responsibility"),field("Production step",step,"step"));
+  }else{
+    form.append(field("Delivery date and time (Nairobi)",date,"date"));
+  }
+  const save=element("button",fundi?"Save assignment":"Save delivery");
+  save.type="submit";
+  form.append(save);
+  const requestId=crypto.randomUUID();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(save.disabled)return;
+    const selected=orders.find(row=>row.id===order.value);
+    if(!selected)return;
+    save.disabled=true;
+    try{
+      await api(fundi?"assign_fundi":"schedule_order_delivery",fundi
+        ? {order_id:selected.id,request_id:requestId,worker:worker.value,responsibility:responsibility.value,step_id:step.value||null}
+        : {order_id:selected.id,version:selected.version,scheduled_at:date.value+"+03:00"});
+      $("status").textContent=fundi?"Fundi assignment recorded.":"Delivery scheduled.";
+      await showOperationsSection(id);
+    }catch(error){showError(error);save.disabled=false;}
+  };
+  target.prepend(form);
+}
+
 async function showOperationsSection(id) {
   const config = operationsViews[id];
   if (!config) return;
@@ -984,6 +1040,9 @@ async function showOperationsSection(id) {
     if (data.mode === "not_configured") {
       target.append(element("p",data.reason || config.summary,"alert"));
       return;
+    }
+    if(data.operations_write_enabled && (id==="fundi_management"||id==="deliveries")){
+      await operationalTrackingForm(id,target);
     }
     if (id === "customers_leads") {
       const customers=data.customers || [];
