@@ -195,7 +195,7 @@ async function createGroupedDraft(args,user){
    for(const f of uploads){
     await tx`update woodland.product_import_items set product_id=${pid}::uuid,image_storage_path=${f.path},image_sha256=${f.checksum},status='draft_created',error_message=null,processed_at=now(),proposed_fields=jsonb_build_object('name',${name}::text,'category',${category}::text,'description',${description}::text,'needs_owner_review',true) where import_job_id=${jobId}::uuid and external_file_id=${f.id}`;
    }
-   await tx`update woodland.products set image_urls=image_urls || ${JSON.stringify(uploads.map(f=>f.path))}::jsonb,updated_at=now()
+   await tx`update woodland.products set image_urls=image_urls || ${JSON.stringify(uploads.map(f=>f.path))}::text::jsonb,updated_at=now()
       where id=${pid}::uuid and catalog_approved=false and ai_visible=false`;
    await tx`update woodland.product_import_jobs set processed_files=(select count(*) from woodland.product_import_items where import_job_id=${jobId}::uuid and status in ('draft_created','duplicate')),status='awaiting_review',updated_at=now() where id=${jobId}::uuid`;
   });
