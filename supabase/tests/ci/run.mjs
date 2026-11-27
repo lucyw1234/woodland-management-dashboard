@@ -10,7 +10,8 @@ const report = { stack: "ready", migrations: "applied by Supabase CLI" };
 const browserMode = process.argv.includes("--browser");
 const resultFile = browserMode ? "qa-report/browser.json"
   : process.env.WOODLAND_QA_ORDERS_OFF ? "qa-report/orders-off.json"
-  : process.env.WOODLAND_QA_FINANCE_OFF ? "qa-report/finance-off.json" : "qa-report/integration.json";
+  : process.env.WOODLAND_QA_FINANCE_OFF ? "qa-report/finance-off.json"
+  : process.env.WOODLAND_QA_AUTO_RECEIPT ? "qa-report/automatic-receipt-integration.json" : "qa-report/integration.json";
 let stage = "verify local stack";
 try {
   const status = JSON.parse(execFileSync("supabase", ["--workdir", qa, "status", "--output", "json"],
@@ -144,7 +145,7 @@ try {
       const stockName = "QA stock " + suffix;
       const stock = postgres("insert into woodland.ready_mades(name) values ('" + stockName + "') returning id;").split("\n")[0];
       const baseOrder = {operation:"create", platform_source:"walk_in", served_by:me, payment_arrangement:"full", customer_specifications:{}};
-      const custom = await api("showroom_save", {}, {...baseOrder,id:crypto.randomUUID(),sales_type:"custom",customer_name:customerName,customer_phone:"+12025550125",showroom_product:"QA custom frame"});
+      const custom = await api("showroom_save", {}, {...baseOrder,id:crypto.randomUUID(),sales_type:"custom",customer_name:customerName,customer_phone:"+1202556"+String(Number.parseInt(suffix.slice(0,8),16)%10000).padStart(4,"0"),showroom_product:"QA custom frame"});
       const {order: customOrder} = await api("showroom_order", {id:custom.id});
       const {customers} = await api("showroom_customers", {q:customerName});
       if (!customers.some(item=>item.id===customOrder.customer_id)) throw Error("Customer lookup did not return linked customer");

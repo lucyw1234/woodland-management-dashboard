@@ -91,7 +91,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/woodland-browser" --no-audit --no-fund playwright@1.61.1 @supabase/supabase-js@2.57.0 esbuild@0.25.12
           "$RUNNER_TEMP/woodland-browser/node_modules/.bin/playwright" install chromium
           node ../supabase/tests/ci/run.mjs --browser
-      - name: Verify independent Orders and finance switches
+      - name: Verify independent Orders, Finance and automatic receipt switches
         shell: bash
         run: |
           set -euo pipefail
