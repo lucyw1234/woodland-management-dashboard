@@ -1,0 +1,60 @@
+name: Woodland isolated product importer QA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/woodland-orders-actions-qa
+    paths:
+      - '.github/workflows/woodland-product-import-qa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  product-importer:
+    if: github.ref == 'refs/heads/codex/woodland-orders-actions-qa'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 95b3131cac493f9676b592b1827f51ac10ec5614
+          path: import-candidate
+          persist-credentials: false
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb
+        with:
+          version: 2.95.4
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        with:
+          deno-version: v2.5.6
+      - name: Start isolated Supabase
+        shell: bash
+        run: |
+          set -euo pipefail
+          qa="$RUNNER_TEMP/woodland-orders-ci"
+          mkdir -p "$qa"
+          supabase --workdir "$qa" init
+          sed -i 's/^project_id = .*/project_id = "woodland-orders-ci"/' "$qa/supabase/config.toml"
+          mkdir -p "$qa/supabase/migrations"
+          cp supabase/tests/ci/schema-baseline.sql "$qa/supabase/migrations/20261125000000_orders_qa_baseline.sql"
+          cp supabase/tests/ci/product-import-schema.sql "$qa/supabase/migrations/20261125000001_import_qa_baseline.sql"
+          cp import-candidate/supabase/migrations/*_product_import_deduplication.sql "$qa/supabase/migrations/"
+          mkdir -p import-candidate/qa-report
+          supabase --workdir "$qa" start --exclude edge-runtime,studio,imgproxy,realtime,logflare,vector >"$RUNNER_TEMP/woodland-stack.log" 2>&1
+      - name: Verify scoped importer and dashboard private image
+        run: node supabase/tests/ci/verify-product-import.mjs
+      - name: Upload sanitized importer results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: woodland-import-results
+          path: '*-candidate/qa-report/*.json'
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Stop isolated Supabase
+        if: always()
+        run: supabase --workdir "$RUNNER_TEMP/woodland-orders-ci" stop >/dev/null 2>&1 || true
