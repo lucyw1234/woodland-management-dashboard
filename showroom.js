@@ -112,7 +112,7 @@ function lookup(parent,label,name,initial,search,format) {
   return {select,shell};
 }
 
-export function bindShowroom({api: request,money,role,showLegacyOrders,isEnabled}) {
+export function bindShowroom({api: request,money,role,showLegacyOrders,isEnabled,isFinanceEnabled}) {
   const unavailable = "Showroom Orders is unavailable until activation.";
   const api = (action, data) => {
     if (!isEnabled()) return Promise.reject(new Error(unavailable));
@@ -197,15 +197,16 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,isEnabled
     byId("showroom-type-label").hidden=isReceipts;
     byId("showroom-status-label").hidden=view!=="all";
     search.placeholder=isReceipts?"Receipt number, order or customer":"Order number, customer or product";
-    for (const control of [search,sales,filter]) control.disabled=!isEnabled();
-    if (!isEnabled()) {
+    const enabled=isEnabled() && (!isReceipts || isFinanceEnabled());
+    for (const control of [search,sales,filter]) control.disabled=!enabled;
+    if (!enabled) {
       byId("showroom-pagination").hidden=true;
       const headers = isReceipts
         ? ["Receipt","Order","Customer","Verified payment","Status","PDF","Generation error","Action"]
         : view==="fabric"
           ? ["Order","Customer","Product","Fabric code","Supplier","Photo","Quantity","Responsible staff","Purchase status"]
           : ["Order","Customer","Sales type","Product","Total payable","Verified balance","Status","Expected delivery","Served by"];
-      results.replaceChildren(node("p",unavailable),table(headers,[]));
+      results.replaceChildren(node("p",isReceipts && isEnabled() ? "Showroom finance is unavailable until activation." : unavailable),table(headers,[]));
       return;
     }
     try {
@@ -527,7 +528,7 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,isEnabled
         payments.append(node("p","Furniture "+money(order.quoted_total_kes)+" · Customer transport "+
           money(order.customer_transport_kes)+" · Total payable "+money(order.total_payable_kes)));
       }
-      if(order.confirmed_at && order.status!=="cancelled")payments.append(button("Download invoice PDF",async()=>{
+      if(isFinanceEnabled() && order.confirmed_at && order.status!=="cancelled")payments.append(button("Download invoice PDF",async()=>{
         await run(async()=>{
           const pdf=await get("showroom_receipt_invoice",{id});
           const url=URL.createObjectURL(pdf);

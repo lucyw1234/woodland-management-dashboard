@@ -9,6 +9,7 @@ const config = {
 let current = null,
   staffRole = "",
   showroomEnabled = false,
+  showroomFinanceEnabled = false,
   editingProductId = null;
 async function api(action, data) {
   const {
@@ -133,6 +134,7 @@ async function refresh() {
     if (!session || !$("recovery-panel").classList.contains("hide")) return;
     staffRole = data.role || "";
     showroomEnabled = data.showroom_enabled === true;
+    showroomFinanceEnabled = showroomEnabled && data.showroom_finance_enabled === true;
     if (!$("orders").classList.contains("hide")) void showroom.refresh();
     $("pc").textContent = data.products ?? "—";
     $("hc").textContent = data.handoffs ?? "—";
@@ -923,7 +925,7 @@ async function loadPaymentOrderOptions() {
   const selected=select.value;
   fillSelect(select,(data.orders||[]).filter(x=>!x.sales_type
     ? x.status==="confirmed"
-    : showroomEnabled && ["Received","In Production","Ready","Delivered"].includes(x.status)).map(x=>({
+    : showroomFinanceEnabled && ["Received","In Production","Ready","Delivered"].includes(x.status)).map(x=>({
     id:x.id,name:(x.external_order_id||x.id.slice(0,8))+" · "+(x.customer_name||"Customer")+" · "+money(x.total_payable_kes ?? x.total_price_kes)
   })),"Choose confirmed order",selected);
 }
@@ -1000,7 +1002,7 @@ async function showOperationsSection(id) {
     }
     if (config.special === "finance") {
       const canSubmit = ["owner","manager","accounts"].includes(staffRole);
-      const canReview = staffRole === "owner";
+      const canReviewLegacy = ["owner","accounts"].includes(staffRole);
       $("payment-form").classList.toggle("hide",!canSubmit);
       if(canSubmit)await loadPaymentOrderOptions();
       target.append(element("h3","Payment records ("+(data.payments||[]).length+" shown)"));
@@ -1010,7 +1012,7 @@ async function showOperationsSection(id) {
         card.append(element("h3",p.external_payment_reference||"Payment"),pill(p.verification_status),
           details([["Order",p.external_order_id||p.order_id],["Amount",money(p.amount_kes)],["Method",p.payment_method],
             ["Paid date",displayDate(p.payment_date)],["Notes",p.notes],["Reviewed",displayDate(p.verified_at)]]));
-        if(canReview && (!p.sales_type || showroomEnabled) && p.verification_status==="pending") {
+        if((p.sales_type ? showroomFinanceEnabled && staffRole === "owner" : canReviewLegacy) && p.verification_status==="pending") {
           const verify=element("button","Verify payment"),reject=element("button","Reject payment");
           verify.type="button";reject.type="button";
           const review=async decision=>{
@@ -1028,7 +1030,7 @@ async function showOperationsSection(id) {
           verify.onclick=()=>void review("verified");reject.onclick=()=>void review("rejected");
           card.append(verify,reject);
         }
-        if(canReview && !p.sales_type && p.verification_status==="verified") {
+        if(canReviewLegacy && !p.sales_type && p.verification_status==="verified") {
           const request=element("button","Request receipt draft");
           request.type="button";
           request.onclick=async()=>{
@@ -1172,7 +1174,7 @@ function selectTab(tab) {
 
 for (const button of document.querySelectorAll("nav button"))
   button.onclick = () => selectTab(button.dataset.tab);
-const showroom = bindShowroom({ api, money, role: () => staffRole, showLegacyOrders, isEnabled: () => showroomEnabled });
+const showroom = bindShowroom({ api, money, role: () => staffRole, showLegacyOrders, isEnabled: () => showroomEnabled, isFinanceEnabled: () => showroomFinanceEnabled });
 for (const id of ["all-attention", "open-conversations", "notifications"])
   $(id).onclick = () => selectTab("handoffs");
 $("nav-open").onclick = () =>

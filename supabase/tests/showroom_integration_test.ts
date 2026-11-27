@@ -32,6 +32,8 @@ Deno.test("isolated showroom flow with manager and owner sessions", async () => 
 
   const manager = required("WOODLAND_QA_MANAGER_TOKEN");
   const owner = required("WOODLAND_QA_OWNER_TOKEN");
+  const ordersOff = Deno.env.get("WOODLAND_QA_ORDERS_OFF") === "1";
+  const financeOff = ordersOff || Deno.env.get("WOODLAND_QA_FINANCE_OFF") === "1";
   const call = async (action: string, token: string | null, data?: object, id?: string, expected = 200, filters: Record<string,string> = {}) => {
     const url = new URL(edge);
     url.searchParams.set("action", action);
@@ -72,7 +74,14 @@ Deno.test("isolated showroom flow with manager and owner sessions", async () => 
   await call("showroom_staff", null, undefined, undefined, 401);
   const managerOverview = await (await call("overview", manager)).json();
   assertEquals(managerOverview.role, "manager");
-  assertEquals(managerOverview.showroom_enabled, true);
+  assertEquals(managerOverview.showroom_enabled, !ordersOff);
+  assertEquals(managerOverview.showroom_finance_enabled, !financeOff);
+  if (ordersOff) {
+    await call("orders", manager);
+    await call("showroom_staff", manager, undefined, undefined, 503);
+    await call("showroom_receipts", owner, undefined, undefined, 503);
+    return;
+  }
   assertEquals((await (await call("overview", owner)).json()).role, "owner");
   const {me} = await (await call("showroom_staff", manager)).json();
   const id = crypto.randomUUID();
@@ -119,15 +128,41 @@ Deno.test("isolated showroom flow with manager and owner sessions", async () => 
   const storedStep = (await detail(id)).steps.find((item: {id:string}) => item.id === step.id);
   assertEquals(storedStep?.step_name, "QA frame assembly");
   assertEquals(storedStep?.assigned_staff_id, me);
-  await call("submit_payment", manager, {
-    order_id:id, reference:qa, method:"Cash", amount_kes:250, payment_date:new Intl.DateTimeFormat("sv-SE",{timeZone:"Africa/Nairobi"}).format(new Date()),
-  });
+  const deposit = {
+    order_id:id, reference:qa, method:"Cash", amount_kes:250,
+    payment_date:new Intl.DateTimeFormat("sv-SE",{timeZone:"Africa/Nairobi"}).format(new Date()),
+  };
+  if (financeOff) {
+    await call("orders", manager);
+    await call("showroom_customers", manager, undefined, undefined, 200, {q:qa});
+    await call("submit_payment", owner, deposit, undefined, 409);
+    assertEquals((await detail(id)).payments.length, 0);
+    for (const action of ["showroom_receipts","showroom_receipt_invoice","showroom_receipt_document"]) {
+      await call(action, owner, undefined, id, 503);
+    }
+    for (const action of ["showroom_receipt_approve","showroom_receipt_generate"]) {
+      await call(action, owner, {}, id, 503);
+    }
+    return;
+  }
+  await call("submit_payment", manager, deposit);
   let result = await detail(id);
   const [payment] = result.payments;
   const review = {payment_id:payment.id, decision:"verified", reason:"QA fixture verified", review_confirmed:true};
   assertEquals(payment.verification_status, "pending");
   assertEquals(Number(result.order.balance_kes), 1050.51);
   await call("review_payment", manager, review, undefined, 403);
+  const accounts = Deno.env.get("WOODLAND_QA_ACCOUNTS_TOKEN");
+  if (accounts) {
+    await call("review_payment", accounts, review, undefined, 409);
+    const legacyId = required("WOODLAND_QA_LEGACY_ORDER");
+    await call("submit_payment", accounts, {...deposit, order_id:legacyId, reference:qa+" legacy"});
+    const legacy = await (await call("payments_receipts", accounts)).json();
+    const legacyPayment = legacy.payments.find((item: {order_id:string}) => item.order_id === legacyId);
+    assert(legacyPayment);
+    await call("review_payment", accounts, {...review, payment_id:legacyPayment.id});
+    await call("request_receipt", accounts, {payment_id:legacyPayment.id});
+  }
   await call("review_payment", owner, review);
   result = await detail(id);
   assertEquals(Number(result.order.balance_kes), 800.51);
