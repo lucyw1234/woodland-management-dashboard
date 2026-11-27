@@ -44,8 +44,8 @@ const edge = spawn("deno", [
     SUPABASE_PUBLISHABLE_KEY: status.ANON_KEY, SUPABASE_ANON_KEY: status.ANON_KEY,
     SUPABASE_SERVICE_ROLE_KEY: status.SERVICE_ROLE_KEY, WOODLAND_SHOWROOM_ENABLED: process.env.QA_ORDERS ?? "true",
     ...(process.env.QA_FINANCE === "unset" ? {} : {WOODLAND_SHOWROOM_FINANCE_ENABLED: "true"}),
-    WOODLAND_LEAD_CONVERSION_ENABLED: process.env.QA_STAFF_FEATURE === "leads" ? "true" : "false",
-    WOODLAND_READY_MADE_CATALOG_LINK_ENABLED: process.env.QA_STAFF_FEATURE === "products" ? "true" : "false" },
+    WOODLAND_LEAD_CONVERSION_ENABLED: ["leads","integration"].includes(process.env.QA_STAFF_FEATURE) ? "true" : "false",
+    WOODLAND_READY_MADE_CATALOG_LINK_ENABLED: ["products","integration"].includes(process.env.QA_STAFF_FEATURE) ? "true" : "false" },
   stdio: ["ignore", "ignore", "ignore"],
 });
 edge.once("exit", (code) => gateway.close(() => process.exit(code || 1)));

@@ -1,0 +1,143 @@
+name: Woodland dashboard integration QA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/woodland-orders-actions-qa
+    paths:
+      - '.github/workflows/woodland-dashboard-integration-qa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    if: github.ref == 'refs/heads/codex/woodland-orders-actions-qa'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out isolated QA harness
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check out exact Orders release candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: b0dde4e8214b681174d81560009dea87545efd84
+          path: release-candidate
+          persist-credentials: false
+      - name: Check container runtime
+        run: docker info >/dev/null 2>&1 || { echo 'Docker daemon unavailable'; exit 1; }
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb
+        with:
+          version: 2.95.4
+      - name: Install Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        with:
+          deno-version: v2.5.6
+      - name: Prepare isolated stack
+        shell: bash
+        run: |
+          set -euo pipefail
+          qa="$RUNNER_TEMP/woodland-orders-ci"
+          candidate=$(git -C release-candidate rev-parse HEAD)
+          [[ "$candidate" == 'b0dde4e8214b681174d81560009dea87545efd84' ]]
+          mkdir -p release-candidate/qa-report
+          printf '{"candidate":"%s"}\n' "$candidate" > release-candidate/qa-report/candidate.json
+          mkdir -p "$qa"
+          supabase --workdir "$qa" init
+          sed -i 's/^project_id = .*/project_id = "woodland-orders-ci"/' "$qa/supabase/config.toml"
+          printf '\n[functions.woodland-management]\nverify_jwt = false\n' >> "$qa/supabase/config.toml"
+          mkdir -p "$qa/supabase/migrations"
+          cp supabase/tests/ci/schema-baseline.sql "$qa/supabase/migrations/20261125000000_orders_qa_baseline.sql"
+          printf '\ncreate table woodland.product_import_items(external_file_id text not null, external_revision text, status text not null);\n' >> "$qa/supabase/migrations/20261125000000_orders_qa_baseline.sql"
+          cp release-candidate/supabase/migrations/*.sql "$qa/supabase/migrations/"
+      - name: Start local Supabase services and apply migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          qa="$RUNNER_TEMP/woodland-orders-ci"
+          if ! supabase --workdir "$qa" start --exclude edge-runtime,studio,imgproxy,realtime,logflare,vector >"$RUNNER_TEMP/woodland-stack.log" 2>&1; then
+            printf '{"stack":"failed","integration":"not run"}\n' > release-candidate/qa-report/result.json
+            echo 'Supabase stack failed to start or apply the migrations.'
+            exit 1
+          fi
+      - name: Serve Orders against the runner database
+        shell: bash
+        run: |
+          set -euo pipefail
+          QA_STAFF_FEATURE=integration node supabase/tests/ci/serve-candidate.mjs >"$RUNNER_TEMP/woodland-edge.log" 2>&1 &
+          edge_pid=$!
+          printf "%s\n" "$edge_pid" > "$RUNNER_TEMP/woodland-edge.pid"
+          for attempt in {1..35}; do
+            code=$(curl --max-time 5 --silent --output /dev/null --write-out '%{http_code}' \
+              'http://127.0.0.1:54329/functions/v1/woodland-management?action=showroom_staff' || true)
+            if [[ "$code" == "401" ]]; then exit 0; fi
+            kill -0 "$edge_pid" 2>/dev/null || break
+            sleep 2
+          done
+          printf '{"stack":"ready","migrations":"applied","edge":"not ready"}\n' > release-candidate/qa-report/result.json
+          echo 'The isolated Edge Function did not answer its readiness probe.'
+          exit 1
+      - name: Run authenticated Orders and legacy receipt compatibility checks
+        working-directory: release-candidate
+        run: node ../supabase/tests/ci/run.mjs
+      - name: Desktop and mobile smoke tests against local services
+        if: success()
+        working-directory: release-candidate
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/woodland-browser" --no-audit --no-fund playwright@1.61.1 @supabase/supabase-js@2.57.0 esbuild@0.25.12
+          "$RUNNER_TEMP/woodland-browser/node_modules/.bin/playwright" install chromium
+          node ../supabase/tests/ci/run.mjs --browser
+          mv qa-report/browser.json qa-report/orders-browser.json
+          for feature in leads products; do
+            QA_STAFF_FEATURE="$feature" node ../supabase/tests/ci/run.mjs --browser
+            mv qa-report/browser.json "qa-report/$feature-browser.json"
+          done
+      - name: Verify independent Orders and finance switches
+        shell: bash
+        run: |
+          set -euo pipefail
+          kill "$(cat "$RUNNER_TEMP/woodland-edge.pid")"
+          for mode in finance-off orders-off; do
+            if [[ "$mode" == finance-off ]]; then
+              export QA_ORDERS=true QA_FINANCE=unset WOODLAND_QA_FINANCE_OFF=1
+            else
+              unset WOODLAND_QA_FINANCE_OFF
+              export QA_ORDERS=false QA_FINANCE=true WOODLAND_QA_ORDERS_OFF=1
+            fi
+            for attempt in {1..15}; do
+              if ! curl --max-time 1 --silent --output /dev/null http://127.0.0.1:54329/; then break; fi
+              sleep 1
+            done
+            node supabase/tests/ci/serve-candidate.mjs >"$RUNNER_TEMP/woodland-edge-$mode.log" 2>&1 &
+            edge_pid=$!
+            trap 'kill "$edge_pid" 2>/dev/null || true' EXIT
+            ready=0
+            for attempt in {1..35}; do
+              code=$(curl --max-time 5 --silent --output /dev/null --write-out '%{http_code}' \
+                'http://127.0.0.1:54329/functions/v1/woodland-management?action=showroom_staff' || true)
+              if [[ "$code" == "401" ]]; then ready=1; break; fi
+              kill -0 "$edge_pid" 2>/dev/null || break
+              sleep 2
+            done
+            [[ "$ready" == 1 ]]
+            (cd release-candidate && node ../supabase/tests/ci/run.mjs)
+            kill "$edge_pid"
+            wait "$edge_pid" || true
+            trap - EXIT
+          done
+      - name: Upload sanitized QA summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: woodland-orders-qa-summary
+          path: release-candidate/qa-report/*.json
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Stop isolated Supabase stack
+        if: always()
+        run: supabase --workdir "$RUNNER_TEMP/woodland-orders-ci" stop >/dev/null 2>&1 || true
