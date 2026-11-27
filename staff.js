@@ -600,7 +600,7 @@ async function showProducts() {
     $("productlist").append(element("p", "No products yet.", "muted"));
 }
 async function showReadyMades() {
-  const { ready_mades: records } = await api("ready_mades");
+  const {ready_mades:records,catalog_link_enabled:canLink,catalog_products:catalog=[]}=await api("ready_mades");
   $("ready-list").replaceChildren();
   for (const record of records) {
     const card = element("article", null, "item");
@@ -619,6 +619,27 @@ async function showReadyMades() {
       ["Reservation reference", record.reservation_reference],
       ["Airtable ID", record.airtable_record_id],
     ]));
+    if(canLink && record.product_id){
+      card.append(element("p","Linked catalog product: "+(catalog.find(product=>product.id===record.product_id)?.name || "Existing product"),"muted"));
+    }
+    if(canLink && !record.product_id && ["Available","Reserved"].includes(record.status) && catalog.length){
+      const label=element("label","Approved catalog product");
+      const product=element("select");
+      fillSelect(product,catalog,"Choose an approved product");
+      label.append(product);
+      const link=element("button","Link catalog product");
+      link.type="button";
+      link.onclick=async()=>{
+        if(!product.value || !confirm("Link this stock item to the selected catalog product? Stock status will stay the same."))return;
+        link.disabled=true;
+        try{
+          await api("associate_ready_made_product",{stock_id:record.id,product_id:product.value});
+          $("status").textContent="Catalog product linked.";
+          await showReadyMades();
+        }catch(error){showError(error);link.disabled=false;}
+      };
+      card.append(label,link);
+    }
     if (record.status === "Sold") {
       card.append(element("p", "Sold items are locked. Corrections require a separate authorized process.", "muted"));
       $("ready-list").append(card);
