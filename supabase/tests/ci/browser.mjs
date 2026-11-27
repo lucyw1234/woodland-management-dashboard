@@ -104,15 +104,15 @@ export async function smoke(base, key, staff, feature = "") {
         checkpoint="sold-filter";
         await page.locator("#product-filter").selectOption("sold");
         await page.getByRole("heading",{name:"QA sold catalog",exact:true}).waitFor();
-        if(await page.locator("#productlist article").count()!==1)throw Error("Unexpected sold filter");
+        await page.waitForFunction(expected=>document.querySelectorAll("#productlist article").length===expected,1);
         checkpoint="available-filter";
         await page.locator("#product-filter").selectOption("available");
         await page.getByRole("heading",{name:"QA available catalog",exact:true}).waitFor();
-        if(await page.locator("#productlist article").count()!==1)throw Error("Unexpected available filter");
+        await page.waitForFunction(expected=>document.querySelectorAll("#productlist article").length===expected,1);
         checkpoint="approved-filter";
         await page.locator("#product-filter").selectOption("approved");
         await page.getByRole("heading",{name:"QA sold catalog",exact:true}).waitFor();
-        if(await page.locator("#productlist article").count()!==2)throw Error("Unexpected approved filter");
+        await page.waitForFunction(expected=>document.querySelectorAll("#productlist article").length===expected,2);
         checkpoint="archive-search";
         await page.locator("#product-filter").selectOption("draft");
         await page.locator("#product-search").fill("QA archive 130");
