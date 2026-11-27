@@ -163,7 +163,14 @@ Deno.test("isolated showroom flow with manager and owner sessions", async () => 
     await call("review_payment", accounts, {...review, payment_id:legacyPayment.id});
     await call("request_receipt", accounts, {payment_id:legacyPayment.id});
   }
-  await call("review_payment", owner, review);
+  const autoReceipt = Deno.env.get("WOODLAND_QA_AUTO_RECEIPT") === "1";
+  const verification = await (await call("review_payment", owner, review)).json();
+  if (autoReceipt) {
+    assertEquals(verification.receipt_issued, true);
+    assertEquals(verification.customer_notified, false);
+    const retried = await (await call("review_payment", owner, review)).json();
+    assertEquals(retried.receipt_status, "issued");
+  }
   result = await detail(id);
   assertEquals(Number(result.order.balance_kes), 800.51);
   assertEquals(Number(result.order.total_payable_kes), 1050.51);
@@ -176,10 +183,15 @@ Deno.test("isolated showroom flow with manager and owner sessions", async () => 
   const receipt = result.payments[0].receipt_id;
   assert(receipt);
   await call("showroom_receipt_approve", manager, {}, receipt, 403);
-  await call("showroom_receipt_generate", owner, {}, receipt, 409);
-  await call("showroom_receipt_approve", owner, {}, receipt);
-  await call("showroom_receipt_generate", manager, {}, receipt, 403);
-  await call("showroom_receipt_generate", owner, {}, receipt);
+  if (autoReceipt) {
+    assertEquals(result.payments[0].receipt_status, "issued");
+    assertEquals(result.payments[0].private_receipt_ready, true);
+  } else {
+    await call("showroom_receipt_generate", owner, {}, receipt, 409);
+    await call("showroom_receipt_approve", owner, {}, receipt);
+    await call("showroom_receipt_generate", manager, {}, receipt, 403);
+    await call("showroom_receipt_generate", owner, {}, receipt);
+  }
   await call("showroom_receipt_generate", owner, {}, receipt, 409);
   await call("showroom_receipt_document", null, undefined, receipt, 401);
   const {url} = await (await call("showroom_receipt_document", manager, undefined, receipt)).json();

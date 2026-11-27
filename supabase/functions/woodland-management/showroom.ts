@@ -93,7 +93,9 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
       const attachments = await query("select id,kind,original_name from woodland.order_attachments where order_id=$1 order by created_at,id",[id]);
       const payments = await query(`
         select p.id,p.amount_kes,p.payment_method,p.external_payment_reference,p.verification_status,
-          p.payment_date,r.id as receipt_id from woodland.order_payments p
+          p.payment_date,r.id as receipt_id,r.status as receipt_status,r.receipt_number,
+          (r.document_provider='woodland-private' and r.document_url is not null) as private_receipt_ready
+        from woodland.order_payments p
         left join woodland.receipts r on r.receipt_request_key='payment:'||p.id::text
         where p.order_id=$1 order by p.created_at,p.id`,[id]);
       const steps=await query(`
