@@ -17,6 +17,7 @@ export async function smoke(base, key, staff, feature = "") {
     ["staff.html","text/html"],["staff.css","text/css"],["staff.js","text/javascript"],
     ["showroom.js","text/javascript"],["woodland-logo.webp","image/webp"],["woodland-header.webp","image/webp"],
   ]);
+  const sampleImageOrigin = "https://woodland-photo-qa.invalid";
   const server = createServer(async (request,response)=>{
     try {
       const url = new URL(request.url,"http://127.0.0.1");
@@ -29,7 +30,13 @@ export async function smoke(base, key, staff, feature = "") {
           body:request.method === "POST" ? Buffer.concat(chunks) : undefined,
         });
         response.writeHead(upstream.status,{"Content-Type":upstream.headers.get("content-type") || "application/json"});
-        response.end(Buffer.from(await upstream.arrayBuffer()));
+        const body = Buffer.from(await upstream.arrayBuffer());
+        if (feature === "product-sample" && upstream.ok &&
+            ["products","product_previews"].includes(url.searchParams.get("action"))) {
+          // Keep the production frontend's HTTPS-only photo validation intact.
+          // The Playwright route below serves this synthetic origin from loopback.
+          response.end(body.toString().replaceAll(base+"/storage/v1/object/sign/",sampleImageOrigin+"/storage/v1/object/sign/"));
+        } else response.end(body);
         return;
       }
       if (url.pathname === "/supabase-client.js") {
@@ -64,9 +71,14 @@ export async function smoke(base, key, staff, feature = "") {
       const page=await browser.newPage(mobile ? {viewport:{width:390,height:844},isMobile:true,hasTouch:true} : {});
       page.setDefaultTimeout(12000);
       const external=[];
-      await page.route("**/*",route=>{
+      await page.route("**/*",async route=>{
         const url=new URL(route.request().url());
         if (url.origin===origin || url.origin===base) return route.continue();
+        if (feature === "product-sample" && url.origin === sampleImageOrigin &&
+            url.pathname.startsWith("/storage/v1/object/sign/woodland-product-photos/")) {
+          const response=await route.fetch({url:base+url.pathname+url.search,maxRedirects:0});
+          return route.fulfill({response});
+        }
         external.push(url.origin);
         return route.abort();
       });
