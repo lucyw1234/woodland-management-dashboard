@@ -1022,8 +1022,12 @@ async function showOperationsSection(id) {
             if(!confirm(decision==="verified"?"Confirm payment "+p.external_payment_reference+" for "+money(p.amount_kes)+" has been independently verified? This changes the order balance.":"Reject this pending payment?"))return;
             verify.disabled=reject.disabled=true;
             try{
-              await api("review_payment",{payment_id:p.id,decision,reason:reason.trim(),review_confirmed:true});
-              $("status").textContent="Payment "+decision+" in Supabase. No receipt or message was issued.";
+              const reviewed=await api("review_payment",{payment_id:p.id,decision,reason:reason.trim(),review_confirmed:true});
+              $("status").textContent=reviewed.receipt_issued
+                ? "Payment verified and private receipt issued."
+                : reviewed.receipt_status
+                ? "Payment verified. Check Payments and Receipts for the PDF or retry there."
+                : "Payment "+decision+" in Supabase. No receipt or message was issued.";
               await showOperationsSection("payments_receipts");await showOrders();
             }catch(e){showError(e);await showOperationsSection("payments_receipts");}
           };

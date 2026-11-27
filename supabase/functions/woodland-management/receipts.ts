@@ -125,3 +125,39 @@ export async function receiptAction(req: Request,url: URL,action: string,me: Sta
     return reply({error:"Receipt PDF could not be generated"},502);
   }
 }
+
+// Payment verification commits before PDF generation. Keep the verified payment
+// intact if document generation fails, and let a later request reuse the receipt.
+export async function issueVerifiedShowroomReceipt(
+  paymentId: string, me: Staff, query: Query,
+  act: (action: string, receiptId: string) => Promise<Response>,
+): Promise<"issued" | "pending" | "failed" | "unavailable"> {
+  if (me.role !== "owner") return "unavailable";
+  try {
+    const [receipt] = await query(`
+      select r.id,r.status from woodland.receipts r
+      join woodland.order_payments p on p.id=r.payment_id and p.order_id=r.order_id
+      join woodland.orders o on o.id=r.order_id
+      join woodland.verified_order_balances b on b.order_id=o.id
+      where p.id=$1::uuid and p.verification_status='verified' and p.amount_kes>0
+        and r.receipt_request_key='payment:'||p.id::text
+        and o.sales_type is not null and o.confirmed_at is not null
+        and o.status in ('Received','In Production','Ready','Delivered')
+        and o.transport_agreement is not null and b.total_payable_kes is not null`, [paymentId]);
+    if (!receipt) return "unavailable";
+    if (receipt.status === "issued") return "issued";
+    if (receipt.status === "draft") {
+      const approval = await act("showroom_receipt_approve", receipt.id);
+      if (!approval.ok && approval.status !== 409) return "failed";
+    }
+    const generation = await act("showroom_receipt_generate", receipt.id);
+    if (generation.ok) return "issued";
+    if (generation.status !== 409) return "failed";
+    // An overlapping request can win the claim while this one is in flight.
+    const [current] = await query("select status from woodland.receipts where id=$1::uuid", [receipt.id]);
+    if (current?.status === "issued") return "issued";
+    return current?.status === "failed" ? "failed" : "pending";
+  } catch {
+    return "failed";
+  }
+}

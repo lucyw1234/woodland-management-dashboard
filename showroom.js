@@ -541,7 +541,12 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,isEnabled
         });
       }));
       for(const payment of detail.payments||[]){
-        payments.append(node("p",[money(payment.amount_kes),payment.payment_method,payment.external_payment_reference,payment.verification_status].filter(Boolean).join(" · ")));
+        const paymentRow=node("p",[money(payment.amount_kes),payment.payment_method,payment.external_payment_reference,payment.verification_status].filter(Boolean).join(" · "));
+        if(payment.private_receipt_ready && payment.receipt_status==="issued"){
+          paymentRow.append(document.createTextNode(" · "+payment.receipt_number+" "),
+            receiptLink({id:payment.receipt_id,status:"issued",document_provider:"woodland-private",document_url:true}));
+        }
+        payments.append(paymentRow);
       }
       payments.append(button("Open Payments & Receipts",()=>{
         dialog.close();
