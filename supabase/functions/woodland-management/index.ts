@@ -201,7 +201,7 @@ Deno.serve(async(req)=>{
         }
         if(typeof body.version!=="string"||body.version.length>48||typeof body.scheduled_at!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\+03:00$/.test(body.scheduled_at))
           return reply({error:"Choose a delivery date and time in Nairobi"},400);
-        const [saved]=await query("select woodland.schedule_order_delivery($1::uuid,$2::uuid,$3::timestamptz,$4::timestamptz) as delivery_date",[me.id,body.order_id,body.version,body.scheduled_at]);
+        const [saved]=await query("select woodland.schedule_order_delivery($1::uuid,$2::uuid,$3::text::timestamptz,$4::text::timestamptz) as delivery_date",[me.id,body.order_id,body.version,body.scheduled_at]);
         return reply(saved);
       } catch(error) {
         if(error.code==="42501")return reply({error:"Staff permission required"},403);
