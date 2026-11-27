@@ -136,12 +136,19 @@ export async function smoke(base, key, staff, feature = "") {
         await archived.getByRole("button",{name:"Edit",exact:true}).click();
         if(await page.locator("#pname").inputValue()!=="QA archive 130")throw Error("Archived product edit did not open");
         checkpoint="unverified-filter";
+        const unverifiedResponse=page.waitForResponse(response=>{
+          const url=new URL(response.url());
+          return url.origin===origin && url.searchParams.get("filter")==="unverified";
+        });
         await page.locator("#product-filter").selectOption("unverified");
+        const unverified=await unverifiedResponse;
+        if(!unverified.ok() || (await unverified.json()).products.length!==1)throw Error("Wrong unverified products");
         await archived.waitFor();
         checkpoint="viewport";
         if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error("Catalogue exceeds the viewport");
         if(external.length)throw Error("Unexpected external request");
         }catch{throw Error("Products QA: "+screen+" "+checkpoint);}
+        finally{await page.unrouteAll({behavior:"wait"});}
         await page.close();
         continue;
       }
