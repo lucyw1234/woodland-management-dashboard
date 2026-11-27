@@ -74,6 +74,26 @@ export async function smoke(base, key, staff, feature = "") {
       await page.locator("#email").fill(staff.email);
       await page.locator("#password").fill(staff.password);
       await page.locator("#signin").click();
+      if (feature === "operations") {
+        await page.locator('nav [data-tab="fundi_management"]').click();
+        const assignment=page.locator("#fundi_management-list form");
+        await assignment.getByLabel("Order",{exact:true}).selectOption({label:"QA-OPERATION"});
+        await assignment.getByLabel("Worker name").fill("QA Worker");
+        await assignment.getByLabel("Production responsibility").fill("Seat upholstery");
+        await assignment.getByLabel("Production step").selectOption({label:"QA upholstery"});
+        await assignment.getByRole("button",{name:"Save assignment"}).click();
+        await page.locator("#fundi_management-list").getByText("QA Worker",{exact:true}).waitFor();
+        await page.locator('nav [data-tab="deliveries"]').click();
+        const delivery=page.locator("#deliveries-list form");
+        await delivery.getByLabel("Order",{exact:true}).selectOption({label:"QA-OPERATION"});
+        const future=new Date(Date.now()+3*86400000).toISOString().slice(0,16);
+        await delivery.getByLabel("Delivery date and time (Nairobi)").fill(future);
+        await delivery.getByRole("button",{name:"Save delivery"}).click();
+        await page.locator("#deliveries-list article").getByText("QA-OPERATION",{exact:true}).waitFor();
+        if(external.length) throw Error("External browser request blocked");
+        await page.close();
+        continue;
+      }
       if (feature === "leads") {
         await page.locator('nav [data-tab="customers_leads"]').click();
         const card=page.locator("#customers_leads-list article").filter({hasText:"QA lead conversion"}).first();

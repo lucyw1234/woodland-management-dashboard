@@ -41,7 +41,10 @@ try {
   }
   if (browserMode) {
     const feature = process.env.QA_STAFF_FEATURE || "";
-    if(feature === "leads") {
+    if(feature === "operations") {
+      const order=postgres("insert into woodland.orders(external_order_id,status,quoted_total_kes) values ('QA-OPERATION','confirmed',1200) returning id;").split("\n")[0];
+      postgres("insert into woodland.production_steps(order_id,step_name) values ('" + order + "','QA upholstery');");
+    } else if(feature === "leads") {
       const lead=postgres("insert into woodland.leads(customer_name,phone_e164,whatsapp_jid) values ('QA lead conversion','0712345678','73301@lid') returning id;").split("\n")[0];
       postgres("insert into woodland.customers(full_name,phone) values ('QA existing customer','+254712345678');"
         + "insert into woodland.orders(external_order_id,status,lead_id) values ('QA-LEAD-ORDER','draft','" + lead + "');");
@@ -54,6 +57,12 @@ try {
     stage = "browser sign-in and order screens";
     const { smoke } = await import("./browser.mjs");
     await smoke(base, status.ANON_KEY, staff[0], feature);
+    if(feature === "operations") {
+      const linked=postgres("select count(*) from woodland.fundi_assignments f join woodland.production_steps s on s.id=f.production_step_id and s.order_id=f.order_id join woodland.orders o on o.id=f.order_id where o.external_order_id='QA-OPERATION' and f.worker_name='QA Worker' and o.delivery_date is not null and o.status='confirmed' and f.agreed_amount_kes is null and f.advances_kes=0;");
+      if(linked!=="1") throw Error("Operational records did not link or affected finance");
+      if(postgres("select count(*) from woodland.operations_change_audit where operation in ('fundi_assigned','delivery_scheduled');")!=="2") throw Error("Missing operational audit rows");
+      if(postgres("select count(*) from woodland.delivery_attempts where status <> 'held';")!=="0") throw Error("Notification delivery was not held");
+    }
     if(feature === "leads" && postgres("select count(*) from woodland.leads l join woodland.orders o on o.lead_id=l.id and o.customer_id=l.customer_id join woodland.customers c on c.id=l.customer_id where o.external_order_id='QA-LEAD-ORDER' and c.full_name='QA existing customer';") !== "1") throw Error("Lead linkage missing");
     if(feature === "products" && postgres("select count(*) from woodland.ready_mades s join woodland.products p on p.id=s.product_id where s.name='QA open stock' and s.status='Reserved' and p.name='QA approved catalog';") !== "1") throw Error("Stock linkage missing");
     report.browser = feature ? "passed: isolated staff sign-in and " + feature + " relationship through dashboard" : "passed: local Auth sign-in, orders register, search, new order and Fabric to Buy";
