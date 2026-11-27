@@ -1,0 +1,89 @@
+name: Woodland real sample importer QA
+on:
+  push:
+    branches: [codex/woodland-orders-actions-qa]
+    paths: [.github/workflows/woodland-real-sample-qa.yml]
+permissions:
+  contents: read
+jobs:
+  sample:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 5e7d76dafc143d005a3d945d9a82630daba74955
+          path: import-candidate
+          persist-credentials: false
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb
+        with:
+          version: 2.95.4
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        with:
+          deno-version: v2.5.6
+      - name: Start encrypted one-use receiver
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          echo "56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf  $RUNNER_TEMP/cloudflared" | sha256sum -c -
+          chmod 700 "$RUNNER_TEMP/cloudflared"
+          node supabase/tests/ci/receive-product-sample.mjs >/dev/null 2>&1 &
+          echo $! > "$RUNNER_TEMP/woodland-relay.pid"
+          for i in {1..50}; do
+            test ! -s "$RUNNER_TEMP/woodland-rendezvous.json" || exit 0
+            sleep 1
+          done
+          exit 1
+      - name: Share receiver address and public key only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: woodland-rendezvous
+          path: ${{ runner.temp }}/woodland-rendezvous.json
+          retention-days: 1
+      - name: Start isolated Supabase
+        shell: bash
+        run: |
+          set -euo pipefail
+          qa="$RUNNER_TEMP/woodland-orders-ci"
+          supabase --workdir "$RUNNER_TEMP" init
+          mkdir -p "$qa"
+          mv "$RUNNER_TEMP/supabase" "$qa/"
+          sed -i 's/^project_id = .*/project_id = "woodland-orders-ci"/' "$qa/supabase/config.toml"
+          mkdir -p "$qa/supabase/migrations" import-candidate/qa-report
+          cp supabase/tests/ci/schema-baseline.sql "$qa/supabase/migrations/20261125000000_orders_qa_baseline.sql"
+          cp supabase/tests/ci/product-import-schema.sql "$qa/supabase/migrations/20261125000001_import_qa_baseline.sql"
+          cp import-candidate/supabase/migrations/*_product_import_deduplication.sql "$qa/supabase/migrations/"
+          supabase --workdir "$qa" start --exclude edge-runtime,studio,imgproxy,realtime,logflare,vector >"$RUNNER_TEMP/woodland-stack.log" 2>&1
+          npm install --prefix "$RUNNER_TEMP/woodland-browser" --no-audit --no-fund playwright@1.61.1 @supabase/supabase-js@2.57.0 esbuild@0.25.12
+          "$RUNNER_TEMP/woodland-browser/node_modules/.bin/playwright" install chromium
+      - name: Import sample and confirm privacy
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in {1..150}; do
+            test -s "$RUNNER_TEMP/woodland-sample.json" && break
+            sleep 1
+          done
+          test -s "$RUNNER_TEMP/woodland-sample.json"
+          WOODLAND_REAL_SAMPLE=1 node supabase/tests/ci/verify-product-import.mjs
+      - name: Upload sanitized results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: woodland-sample-result
+          path: import-candidate/qa-report/importer.json
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Remove inputs and stop QA
+        if: always()
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/woodland-relay.pid"; then
+            kill "$(cat "$RUNNER_TEMP/woodland-relay.pid")" 2>/dev/null || true
+          fi
+          rm -f "$RUNNER_TEMP/woodland-sample.json" "$RUNNER_TEMP/woodland-rendezvous.json" "$RUNNER_TEMP/woodland-relay.pid"
+          supabase --workdir "$RUNNER_TEMP/woodland-orders-ci" stop --no-backup >/dev/null 2>&1 || true

@@ -1,14 +1,16 @@
 import {execFileSync,spawn} from "node:child_process";
 import assert from "node:assert/strict";
-import {randomBytes} from "node:crypto";
+import {randomBytes,createHash} from "node:crypto";
 import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
-import {writeFile} from "node:fs/promises";
+import {writeFile,readFile,rm} from "node:fs/promises";
 
 const origin="http://127.0.0.1:54321";
 const edge="http://127.0.0.1:8000";
 const qa=join(process.env.RUNNER_TEMP,"woodland-orders-ci");
-const report={scope:"synthetic fixtures only"};
+const real=process.env.WOODLAND_REAL_SAMPLE==="1";
+const samplePath=join(process.env.RUNNER_TEMP,"woodland-sample.json");
+const report={scope:real?"four approved photo fixtures":"synthetic fixtures only"};
 let server;
 let stage="validate runner isolation";
 const run=(command,args,options={})=>execFileSync(command,args,{encoding:"utf8",stdio:["pipe","pipe","pipe"],...options}).trim();
@@ -63,6 +65,84 @@ try{
   const queue=(file,revision)=>call("/queue",{files:[{id:file,name:"qa.png",revision}]});
   assert.equal((await request(edge+"/queue",{data:{files:[]}})).status,401);
 
+  if(real){
+    stage="validate transferred samples and provisional grouping";
+    const fixture=JSON.parse(await readFile(samplePath,"utf8"));
+    await rm(samplePath);
+    const photos=fixture.photos;
+    const hashes=photos.map(photo=>createHash("sha256").update(Buffer.from(photo.bytes,"base64")).digest("hex"));
+    assert.equal(photos.length,4);
+    assert.equal(new Set(hashes).size,3);
+    assert.equal(fixture.review.observations.length,3);
+    assert.equal(fixture.review.requires_manual_grouping_and_approval,true);
+    assert(fixture.review.group_suggestions.every(group=>group.review_required===true));
+    const reviewByHash=new Map();
+    const drafts=new Map();
+    const job=await call("/queue",{files:photos.map((_,i)=>({id:"qa-photo-"+i,name:"sample-"+i+".jpg",revision:"1"}))});
+    assert(job.ok);
+    for(let i=0;i<photos.length;i++){
+      const photo=photos[i];
+      if(!reviewByHash.has(hashes[i]))reviewByHash.set(hashes[i],"photo_"+(reviewByHash.size+1));
+      const observation=fixture.review.observations.find(row=>row.ref===reviewByHash.get(hashes[i]));
+      assert(observation);
+      const args={job_id:job.job_id,file_id:"qa-photo-"+i,name:"QA sample "+observation.ref,category:observation.furniture_type,
+        description:[...observation.visible_colours,...observation.shape_features,...observation.upholstery_features].join(", "),
+        mime_type:photo.mime,image_base64:photo.bytes};
+      stage="import real photo bytes and collapse exact duplicates";
+      const imported=await call("/ingest",args);
+      if(drafts.has(hashes[i])){assert(!imported.ok || imported.duplicate);continue;}
+      assert(imported.ok);
+      assert.match(imported.product_id,/^[0-9a-f-]{36}$/);
+      drafts.set(hashes[i],imported.product_id);
+      const replay=await call("/ingest",args);
+      assert(replay.ok && replay.duplicate && replay.product_id===imported.product_id);
+    }
+    stage="verify changed source is flagged";
+    const revised=await queue("qa-photo-0","2");
+    const revisedStatus=await call("/job?id="+revised.job_id);
+    assert.match(revisedStatus.items[0].error_message,/revision changed/);
+    stage="verify draft privacy and exclusion from the agent catalog predicate";
+    assert.equal(postgres("select count(*) from woodland.products where name like 'QA sample %' and not catalog_approved and not ai_visible and starting_price_kes is null and availability='unverified';"),"3");
+    assert.equal(postgres("select count(*) from woodland.products where name like 'QA sample %' and catalog_approved=true and ai_visible=true;"),"0");
+    assert.equal(postgres("select count(*) from storage.objects where bucket_id='woodland-product-photos';"),"3");
+    await startServer("import-candidate/supabase/functions/woodland-management/index.ts","/?action=overview",env);
+    assert.equal((await request(edge+"/?action=products")).status,401);
+    const view=await request(edge+"/?action=products",{token});
+    assert.equal(view.status,200);
+    const products=(await view.json()).products;
+    for(const [checksum,id] of drafts){
+      const draft=products.find(row=>row.id===id);
+      assert(draft && !draft.catalog_approved && !draft.ai_visible);
+      const signed=new URL(draft.preview_image_urls[0]);
+      assert.equal(signed.origin,origin);
+      const publicImage=new URL(signed);
+      publicImage.pathname=publicImage.pathname.replace("/object/sign/","/object/public/");
+      publicImage.search="";
+      assert(!(await fetch(publicImage,{redirect:"error"})).ok);
+      const image=await fetch(signed,{redirect:"error"});
+      assert(image.ok);
+      assert.equal(createHash("sha256").update(Buffer.from(await image.arrayBuffer())).digest("hex"),checksum);
+    }
+    report.importer="PASS: four input photos, three private drafts, exact duplicate blocked, safe replay and revision review";
+    report.grouping="PASS: stored analysis verified as provisional; separate candidates retained";
+    report.dashboardApi="PASS: signed image hashes match, anonymous product and object requests denied";
+    report.agentPredicate="PASS: zero drafts match catalog_approved=true AND ai_visible=true; live WhatsApp execution out of scope";
+    await closeServer();
+    stage="render private product drafts in authenticated browser";
+    const gateway=spawn(process.execPath,["supabase/tests/ci/serve-candidate.mjs"],{env:{...process.env,QA_CANDIDATE_PATH:"import-candidate",QA_ORDERS:"false",QA_FINANCE:"unset"},stdio:"ignore"});
+    try{
+      const base="http://127.0.0.1:54329";
+      for(let i=0;i<25;i++){
+        try{if((await fetch(base+"/functions/v1/woodland-management?action=overview")).status===401)break;}catch{}
+        await delay(1000);
+      }
+      const {smoke}=await import("./browser.mjs");
+      process.chdir("import-candidate");
+      try{await smoke(base,status.ANON_KEY,{email,password},"product-sample");}
+      finally{process.chdir("..");}
+    }finally{gateway.kill("SIGTERM");}
+    report.browser="PASS: authenticated dashboard rendered three draft cards and loaded three private images";
+  }else{
   const ids=["synthetic-drive-image-A","synthetic-drive-image-B"];
   const png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPz8AAAAASUVORK5CYII=";
   const first=await queue(ids[0],"1");
@@ -108,6 +188,7 @@ try{
   assert(image.ok);
   assert.equal(Buffer.from(await image.arrayBuffer()).toString("base64"),png);
   report.dashboard="PASS: authenticated draft with signed private photo; anonymous object read denied";
+  }
 }catch(error){
   report.failure=stage;
   if(error?.code==="ERR_ASSERTION")report.assertion="fixture or response did not meet expected contract";

@@ -74,6 +74,16 @@ export async function smoke(base, key, staff, feature = "") {
       await page.locator("#email").fill(staff.email);
       await page.locator("#password").fill(staff.password);
       await page.locator("#signin").click();
+      if (feature === "product-sample") {
+        await page.locator('nav [data-tab="products"]').click();
+        for(const ref of ["photo_1","photo_2","photo_3"]){
+          await page.locator("#productlist").getByText("QA sample "+ref,{exact:true}).waitFor();
+        }
+        await page.waitForFunction(()=>Array.from(document.querySelectorAll("#productlist img")).filter(image=>image.complete&&image.naturalWidth>0).length===3);
+        if(external.length)throw Error("Unexpected external request");
+        await page.close();
+        return;
+      }
       if (feature === "operations") {
         const responses=[];
         page.on("response",response=>{
