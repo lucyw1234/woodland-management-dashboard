@@ -50,14 +50,15 @@ try {
       postgres("insert into woodland.customers(full_name,phone) values ('QA existing customer','+254712345678');"
         + "insert into woodland.orders(external_order_id,status,lead_id) values ('QA-LEAD-ORDER','draft','" + lead + "');");
     } else if(feature === "pagination") {
-      const photo="catalogue-qa/private.png";
+      const archivedId=crypto.randomUUID();
+      const photo=archivedId+"/private.png";
       const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPz8AAAAASUVORK5CYII=","base64");
       const inserted=await fetch(base+"/storage/v1/object/woodland-product-photos/"+photo,{
         method:"POST",headers:{Authorization:"Bearer "+status.SERVICE_ROLE_KEY,apikey:status.SERVICE_ROLE_KEY,"Content-Type":"image/png"},body:png,
       });
       if(!inserted.ok)throw Error("Private fixture upload failed");
       await inserted.body?.cancel();
-      postgres(`insert into woodland.products(name,availability,updated_at,image_urls) select 'QA archive '||i,'unverified',now()-i*interval '1 minute',
+      postgres(`insert into woodland.products(id,name,availability,updated_at,image_urls) select case when i=130 then '${archivedId}'::uuid else gen_random_uuid() end, 'QA archive '||i,'unverified',now()-i*interval '1 minute',
         case when i=130 then jsonb_build_array('${photo}'::text) else '[]'::jsonb end from generate_series(1,130) i;
         insert into woodland.products(name,availability,catalog_approved) values ('QA available catalog','available',true),('QA sold catalog','available',true);
         insert into woodland.ready_mades(name,status,product_id) select 'QA sold fixture','Sold',id from woodland.products where name='QA sold catalog';`);
