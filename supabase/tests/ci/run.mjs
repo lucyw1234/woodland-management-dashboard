@@ -181,6 +181,7 @@ try {
   }
 } catch (error) {
   if (/^Ops QA: [a-z A-Z]+ \| [a-z_:0-9,]*$/.test(error?.message ?? "")) report.browserDiagnostic=error.message;
+  if (/^Products QA: (desktop|mobile) [a-z-]+$/.test(error?.message ?? "")) report.browserDiagnostic=error.message;
   report.failure = stage;
   process.exitCode = 1;
 }

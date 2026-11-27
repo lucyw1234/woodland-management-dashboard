@@ -87,35 +87,50 @@ export async function smoke(base, key, staff, feature = "") {
       await page.locator("#password").fill(staff.password);
       await page.locator("#signin").click();
       if (feature === "pagination") {
+        let checkpoint="open-products";
+        const screen=mobile?"mobile":"desktop";
+        try{
+        if(mobile)await page.locator("#nav-open").click();
         await page.locator('nav [data-tab="products"]').click();
-        await page.locator("#product-page-label").getByText("Page 1",{exact:true}).waitFor();
+        checkpoint="first-page";
+        await page.getByText("Page 1",{exact:true}).waitFor();
         if(await page.locator("#productlist article").count()!==24)throw Error("Unexpected first page size");
+        checkpoint="next-page";
         await page.locator("#product-next").click();
-        await page.locator("#product-page-label").getByText("Page 2",{exact:true}).waitFor();
+        await page.getByText("Page 2",{exact:true}).waitFor();
         if(await page.locator("#productlist article").count()!==24)throw Error("Unexpected second page size");
         await page.locator("#product-prev").click();
-        await page.locator("#product-page-label").getByText("Page 1",{exact:true}).waitFor();
+        await page.getByText("Page 1",{exact:true}).waitFor();
+        checkpoint="sold-filter";
         await page.locator("#product-filter").selectOption("sold");
         await page.getByRole("heading",{name:"QA sold catalog",exact:true}).waitFor();
         if(await page.locator("#productlist article").count()!==1)throw Error("Unexpected sold filter");
+        checkpoint="available-filter";
         await page.locator("#product-filter").selectOption("available");
         await page.getByRole("heading",{name:"QA available catalog",exact:true}).waitFor();
         if(await page.locator("#productlist article").count()!==1)throw Error("Unexpected available filter");
+        checkpoint="approved-filter";
         await page.locator("#product-filter").selectOption("approved");
         await page.getByRole("heading",{name:"QA sold catalog",exact:true}).waitFor();
         if(await page.locator("#productlist article").count()!==2)throw Error("Unexpected approved filter");
+        checkpoint="archive-search";
         await page.locator("#product-filter").selectOption("draft");
         await page.locator("#product-search").fill("QA archive 130");
         await page.locator("#product-search-form").getByRole("button",{name:"Search"}).click();
         const archived=page.locator("#productlist article").filter({hasText:"QA archive 130"});
         await archived.waitFor();
+        checkpoint="private-photo";
         await page.waitForFunction(()=>document.querySelector("#productlist img")?.naturalWidth>0);
+        checkpoint="edit-draft";
         await archived.getByRole("button",{name:"Edit",exact:true}).click();
         if(await page.locator("#pname").inputValue()!=="QA archive 130")throw Error("Archived product edit did not open");
+        checkpoint="unverified-filter";
         await page.locator("#product-filter").selectOption("unverified");
         await archived.waitFor();
+        checkpoint="viewport";
         if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error("Catalogue exceeds the viewport");
         if(external.length)throw Error("Unexpected external request");
+        }catch{throw Error("Products QA: "+screen+" "+checkpoint);}
         await page.close();
         continue;
       }
