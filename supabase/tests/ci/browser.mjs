@@ -101,8 +101,19 @@ export async function smoke(base, key, staff, feature = "") {
         if(await page.locator("#productlist article").count()!==24)throw Error("Unexpected second page size");
         await page.locator("#product-prev").click();
         await page.getByText("Page 1",{exact:true}).waitFor();
-        checkpoint="sold-filter";
+        checkpoint="sold-request";
+        const soldResponse=page.waitForResponse(response=>{
+          const url=new URL(response.url());
+          return url.origin===origin && url.searchParams.get("action")==="products" && url.searchParams.get("filter")==="sold";
+        });
         await page.locator("#product-filter").selectOption("sold");
+        const sold=await soldResponse;
+        checkpoint="sold-http-"+sold.status();
+        if(!sold.ok())throw Error("Sold query failed");
+        const data=await sold.json();
+        checkpoint="sold-api-count-"+data.products.length;
+        if(data.products.length!==1 || data.products[0].name!=="QA sold catalog")throw Error("Wrong sold products");
+        checkpoint="sold-render";
         await page.getByRole("heading",{name:"QA sold catalog",exact:true}).waitFor();
         await page.waitForFunction(expected=>document.querySelectorAll("#productlist article").length===expected,1);
         checkpoint="available-filter";
