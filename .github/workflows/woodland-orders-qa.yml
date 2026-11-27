@@ -24,7 +24,7 @@ jobs:
       - name: Check out exact Orders release candidate
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 2de91e87c2acf8143a19ee44166d1ffd65a312b2
+          ref: 54aa40fd0cb74d4ca3d975813c19d4879552f3b8
           path: release-candidate
           persist-credentials: false
       - name: Check container runtime
@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           qa="$RUNNER_TEMP/woodland-orders-ci"
           candidate=$(git -C release-candidate rev-parse HEAD)
-          [[ "$candidate" == '2de91e87c2acf8143a19ee44166d1ffd65a312b2' ]]
+          [[ "$candidate" == '54aa40fd0cb74d4ca3d975813c19d4879552f3b8' ]]
           mkdir -p release-candidate/qa-report
           printf '{"candidate":"%s"}\n' "$candidate" > release-candidate/qa-report/candidate.json
           mkdir -p "$qa"
@@ -69,6 +69,7 @@ jobs:
           set -euo pipefail
           node supabase/tests/ci/serve-candidate.mjs >"$RUNNER_TEMP/woodland-edge.log" 2>&1 &
           edge_pid=$!
+          printf "%s\n" "$edge_pid" > "$RUNNER_TEMP/woodland-edge.pid"
           for attempt in {1..35}; do
             code=$(curl --max-time 5 --silent --output /dev/null --write-out '%{http_code}' \
               'http://127.0.0.1:54329/functions/v1/woodland-management?action=showroom_staff' || true)
@@ -90,6 +91,39 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/woodland-browser" --no-audit --no-fund playwright@1.61.1 @supabase/supabase-js@2.57.0 esbuild@0.25.12
           "$RUNNER_TEMP/woodland-browser/node_modules/.bin/playwright" install chromium
           node ../supabase/tests/ci/run.mjs --browser
+      - name: Verify independent Orders and finance switches
+        shell: bash
+        run: |
+          set -euo pipefail
+          kill "$(cat "$RUNNER_TEMP/woodland-edge.pid")"
+          for mode in finance-off orders-off; do
+            if [[ "$mode" == finance-off ]]; then
+              export QA_ORDERS=true QA_FINANCE=unset WOODLAND_QA_FINANCE_OFF=1
+            else
+              unset WOODLAND_QA_FINANCE_OFF
+              export QA_ORDERS=false QA_FINANCE=true WOODLAND_QA_ORDERS_OFF=1
+            fi
+            for attempt in {1..15}; do
+              if ! curl --max-time 1 --silent --output /dev/null http://127.0.0.1:54329/; then break; fi
+              sleep 1
+            done
+            node supabase/tests/ci/serve-candidate.mjs >"$RUNNER_TEMP/woodland-edge-$mode.log" 2>&1 &
+            edge_pid=$!
+            trap 'kill "$edge_pid" 2>/dev/null || true' EXIT
+            ready=0
+            for attempt in {1..35}; do
+              code=$(curl --max-time 5 --silent --output /dev/null --write-out '%{http_code}' \
+                'http://127.0.0.1:54329/functions/v1/woodland-management?action=showroom_staff' || true)
+              if [[ "$code" == "401" ]]; then ready=1; break; fi
+              kill -0 "$edge_pid" 2>/dev/null || break
+              sleep 2
+            done
+            [[ "$ready" == 1 ]]
+            (cd release-candidate && node ../supabase/tests/ci/run.mjs)
+            kill "$edge_pid"
+            wait "$edge_pid" || true
+            trap - EXIT
+          done
       - name: Upload sanitized QA summary
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

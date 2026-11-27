@@ -8,7 +8,9 @@ const base = "http://127.0.0.1:54329";
 const qa = join(process.env.RUNNER_TEMP ?? "", "woodland-orders-ci");
 const report = { stack: "ready", migrations: "applied by Supabase CLI" };
 const browserMode = process.argv.includes("--browser");
-const resultFile = browserMode ? "qa-report/browser.json" : "qa-report/integration.json";
+const resultFile = browserMode ? "qa-report/browser.json"
+  : process.env.WOODLAND_QA_ORDERS_OFF ? "qa-report/orders-off.json"
+  : process.env.WOODLAND_QA_FINANCE_OFF ? "qa-report/finance-off.json" : "qa-report/integration.json";
 let stage = "verify local stack";
 try {
   const status = JSON.parse(execFileSync("supabase", ["--workdir", qa, "status", "--output", "json"],
@@ -22,7 +24,7 @@ try {
   stage = "create synthetic staff in local Auth";
   const suffix = randomBytes(8).toString("hex");
   const staff = [];
-  for (const role of browserMode ? ["manager"] : ["owner","manager"]) {
+  for (const role of browserMode ? ["manager"] : ["owner","manager","accounts"]) {
     const email = "qa-"+role+"-"+suffix+"@example.test";
     const password = randomBytes(24).toString("hex");
     const response = await fetch(base+"/auth/v1/admin/users", {
@@ -44,6 +46,7 @@ try {
     await smoke(base, status.ANON_KEY, staff[0]);
     report.browser = "passed: local Auth sign-in, orders register, search, new order and Fabric to Buy";
   } else {
+    const legacy = postgres("insert into woodland.orders(status,quoted_total_kes) values ('confirmed',1200) returning id;").split("\n")[0];
     stage = "sign synthetic staff in through local Auth";
     const tokens = {};
     for (const {role,email,password} of staff) {
@@ -58,11 +61,12 @@ try {
     }
 
     const test = "supabase/tests/showroom_integration_test.ts";
-    const allowed = "WOODLAND_QA_EDGE_URL,WOODLAND_QA_SUPABASE_URL,WOODLAND_QA_OWNER_TOKEN,WOODLAND_QA_MANAGER_TOKEN,WOODLAND_QA_ALLOW_LOOPBACK";
+    const allowed = "WOODLAND_QA_EDGE_URL,WOODLAND_QA_SUPABASE_URL,WOODLAND_QA_OWNER_TOKEN,WOODLAND_QA_MANAGER_TOKEN,WOODLAND_QA_ALLOW_LOOPBACK,WOODLAND_QA_ACCOUNTS_TOKEN,WOODLAND_QA_LEGACY_ORDER,WOODLAND_QA_FINANCE_OFF,WOODLAND_QA_ORDERS_OFF";
     stage = "execute authenticated API and Storage suite";
     const run = spawnSync("deno", ["test","--no-lock","--allow-net=127.0.0.1:54329","--allow-env="+allowed,test], {
       env:{...process.env,WOODLAND_QA_EDGE_URL:base+"/functions/v1/woodland-management",
-        WOODLAND_QA_ALLOW_LOOPBACK:"1",WOODLAND_QA_SUPABASE_URL:base,WOODLAND_QA_OWNER_TOKEN:tokens.owner,WOODLAND_QA_MANAGER_TOKEN:tokens.manager},
+        WOODLAND_QA_ALLOW_LOOPBACK:"1",WOODLAND_QA_SUPABASE_URL:base,WOODLAND_QA_OWNER_TOKEN:tokens.owner,WOODLAND_QA_MANAGER_TOKEN:tokens.manager,
+        WOODLAND_QA_ACCOUNTS_TOKEN:tokens.accounts,WOODLAND_QA_LEGACY_ORDER:legacy},
       encoding:"utf8", stdio:["ignore","pipe","pipe"],
     });
     if (run.status !== 0) {
@@ -84,7 +88,9 @@ try {
     }
     stage = "verify notifications stayed held";
     if (postgres("select count(*) from woodland.delivery_attempts where status <> 'held';") !== "0") throw Error();
-    report.integration = "passed: create, edit, signed private images, fabric queue, verification RBAC, transport balance, approved PDF and repeated retrieval";
+    report.integration = process.env.WOODLAND_QA_ORDERS_OFF ? "passed: Orders off, finance requested, legacy available"
+      : process.env.WOODLAND_QA_FINANCE_OFF ? "passed: Orders on, finance off, finance endpoints denied"
+      : "passed: full Orders, legacy Accounts authorization, showroom Owner authorization, receipt PDF";
     report.notifications = "held";
   }
 } catch {

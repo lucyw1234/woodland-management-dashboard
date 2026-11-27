@@ -42,7 +42,8 @@ const edge = spawn("deno", [
   env: { PATH: process.env.PATH, HOME: process.env.HOME,
     SUPABASE_URL: "http://127.0.0.1:54329", SUPABASE_DB_URL: status.DB_URL,
     SUPABASE_PUBLISHABLE_KEY: status.ANON_KEY, SUPABASE_ANON_KEY: status.ANON_KEY,
-    SUPABASE_SERVICE_ROLE_KEY: status.SERVICE_ROLE_KEY, WOODLAND_SHOWROOM_ENABLED: "true" },
+    SUPABASE_SERVICE_ROLE_KEY: status.SERVICE_ROLE_KEY, WOODLAND_SHOWROOM_ENABLED: process.env.QA_ORDERS ?? "true",
+    ...(process.env.QA_FINANCE === "unset" ? {} : {WOODLAND_SHOWROOM_FINANCE_ENABLED: "true"}) },
   stdio: ["ignore", "ignore", "ignore"],
 });
 edge.once("exit", (code) => gateway.close(() => process.exit(code || 1)));

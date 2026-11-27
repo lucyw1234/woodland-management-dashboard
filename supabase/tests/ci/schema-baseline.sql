@@ -383,7 +383,7 @@ alter table woodland."ready_mades" add constraint "ready_mades_status_check" CHE
 alter table woodland."ready_mades" add constraint "sold_date_valid" CHECK (((status = 'Sold'::text) OR (date_sold IS NULL)));
 alter table woodland."receipts" add constraint "receipt_approval_required" CHECK (((status <> ALL (ARRAY['approved'::text, 'generating'::text, 'issued'::text])) OR ((approved_by IS NOT NULL) AND (approved_at IS NOT NULL))));
 alter table woodland."receipts" add constraint "receipts_status_check" CHECK ((status = ANY (ARRAY['draft'::text, 'approved'::text, 'generating'::text, 'issued'::text, 'failed'::text, 'cancelled'::text])));
-alter table woodland."staff_accounts" add constraint "staff_accounts_role_check" CHECK ((role = ANY (ARRAY['owner'::text, 'manager'::text, 'sales'::text])));
+alter table woodland."staff_accounts" add constraint "staff_accounts_role_check" CHECK ((role = ANY (ARRAY['owner'::text, 'manager'::text, 'sales'::text, 'accounts'::text])));
 alter table woodland."staff_outbound_messages" add constraint "staff_outbound_messages_body_check" CHECK (((char_length(body) >= 1) AND (char_length(body) <= 4096)));
 alter table woodland."staff_outbound_messages" add constraint "staff_outbound_messages_status_check" CHECK ((status = ANY (ARRAY['draft'::text, 'queued'::text, 'sending'::text, 'sent'::text, 'failed'::text, 'cancelled'::text])));
 alter table woodland."conversations" add constraint "conversations_lead_id_fkey" FOREIGN KEY (lead_id) REFERENCES woodland.leads(id);
