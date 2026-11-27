@@ -17,9 +17,8 @@ async function api(action, data) {
   const u = new URL("/api/woodland", location.origin);
   const chunks = action.split("&");
   u.searchParams.set("action", chunks[0]);
-  if (chunks.length > 1) {
-    const kv = chunks[1].split("=");
-    u.searchParams.set(kv[0], decodeURIComponent(kv[1] || ""));
+  for (const [key, value] of new URLSearchParams(chunks.slice(1).join("&"))) {
+    u.searchParams.set(key, value);
   }
   const r = await fetch(u, {
     method: data ? "POST" : "GET",
