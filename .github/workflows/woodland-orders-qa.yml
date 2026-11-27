@@ -24,7 +24,7 @@ jobs:
       - name: Check out exact Orders release candidate
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: adacb8ffdb8f3c754b1c609ffec7f389f7eb3afb
+          ref: 8262d0c9f390f164ba6a9fbac39d9f6788aa7537
           path: release-candidate
           persist-credentials: false
       - name: Check container runtime
@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           qa="$RUNNER_TEMP/woodland-orders-ci"
           candidate=$(git -C release-candidate rev-parse HEAD)
-          [[ "$candidate" == 'adacb8ffdb8f3c754b1c609ffec7f389f7eb3afb' ]]
+          [[ "$candidate" == '8262d0c9f390f164ba6a9fbac39d9f6788aa7537' ]]
           mkdir -p release-candidate/qa-report
           printf '{"candidate":"%s"}\n' "$candidate" > release-candidate/qa-report/candidate.json
           mkdir -p "$qa"
@@ -96,12 +96,15 @@ jobs:
         run: |
           set -euo pipefail
           kill "$(cat "$RUNNER_TEMP/woodland-edge.pid")"
-          for mode in finance-off orders-off; do
+          for mode in finance-off orders-off automatic-receipts; do
             if [[ "$mode" == finance-off ]]; then
               export QA_ORDERS=true QA_FINANCE=unset WOODLAND_QA_FINANCE_OFF=1
-            else
+            elif [[ "$mode" == orders-off ]]; then
               unset WOODLAND_QA_FINANCE_OFF
               export QA_ORDERS=false QA_FINANCE=true WOODLAND_QA_ORDERS_OFF=1
+            else
+              unset WOODLAND_QA_ORDERS_OFF
+              export QA_ORDERS=true QA_FINANCE=true QA_AUTO_RECEIPT=true WOODLAND_QA_AUTO_RECEIPT=1
             fi
             for attempt in {1..15}; do
               if ! curl --max-time 1 --silent --output /dev/null http://127.0.0.1:54329/; then break; fi
@@ -120,6 +123,9 @@ jobs:
             done
             [[ "$ready" == 1 ]]
             (cd release-candidate && node ../supabase/tests/ci/run.mjs)
+            if [[ "$mode" == automatic-receipts ]]; then
+              printf '{"automatic_receipts":"passed authenticated verification, replay and private PDF readback"}\n' > release-candidate/qa-report/automatic-receipts.json
+            fi
             kill "$edge_pid"
             wait "$edge_pid" || true
             trap - EXIT

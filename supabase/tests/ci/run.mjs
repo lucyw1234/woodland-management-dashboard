@@ -82,7 +82,7 @@ try {
     }
 
     const test = "supabase/tests/showroom_integration_test.ts";
-    const allowed = "WOODLAND_QA_EDGE_URL,WOODLAND_QA_SUPABASE_URL,WOODLAND_QA_OWNER_TOKEN,WOODLAND_QA_MANAGER_TOKEN,WOODLAND_QA_ALLOW_LOOPBACK,WOODLAND_QA_ACCOUNTS_TOKEN,WOODLAND_QA_LEGACY_ORDER,WOODLAND_QA_FINANCE_OFF,WOODLAND_QA_ORDERS_OFF";
+    const allowed = "WOODLAND_QA_EDGE_URL,WOODLAND_QA_SUPABASE_URL,WOODLAND_QA_OWNER_TOKEN,WOODLAND_QA_MANAGER_TOKEN,WOODLAND_QA_ALLOW_LOOPBACK,WOODLAND_QA_ACCOUNTS_TOKEN,WOODLAND_QA_LEGACY_ORDER,WOODLAND_QA_FINANCE_OFF,WOODLAND_QA_ORDERS_OFF,WOODLAND_QA_AUTO_RECEIPT";
     stage = "execute authenticated API and Storage suite";
     const run = spawnSync("deno", ["test","--no-lock","--allow-net=127.0.0.1:54329","--allow-env="+allowed,test], {
       env:{...process.env,WOODLAND_QA_EDGE_URL:base+"/functions/v1/woodland-management",

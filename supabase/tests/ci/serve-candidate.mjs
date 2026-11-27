@@ -44,6 +44,7 @@ const edge = spawn("deno", [
     SUPABASE_PUBLISHABLE_KEY: status.ANON_KEY, SUPABASE_ANON_KEY: status.ANON_KEY,
     SUPABASE_SERVICE_ROLE_KEY: status.SERVICE_ROLE_KEY, WOODLAND_SHOWROOM_ENABLED: process.env.QA_ORDERS ?? "true",
     ...(process.env.QA_FINANCE === "unset" ? {} : {WOODLAND_SHOWROOM_FINANCE_ENABLED: "true"}),
+    WOODLAND_SHOWROOM_AUTO_RECEIPT_ENABLED: process.env.QA_AUTO_RECEIPT ?? "false",
     WOODLAND_LEAD_CONVERSION_ENABLED: ["leads","integration"].includes(process.env.QA_STAFF_FEATURE) ? "true" : "false",
     WOODLAND_OPERATIONAL_TRACKING_ENABLED: process.env.QA_STAFF_FEATURE === "operations" ? "true" : "false",
     WOODLAND_READY_MADE_CATALOG_LINK_ENABLED: ["products","integration"].includes(process.env.QA_STAFF_FEATURE) ? "true" : "false" },
