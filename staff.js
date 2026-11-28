@@ -969,6 +969,26 @@ async function showOperationsSection(id) {
         const card=element("article",null,"item");
         card.append(element("h3",lead.customer_name||"Unnamed enquiry"),
           details([["Phone",lead.phone_e164],["Stage",lead.stage],["Source",lead.source],["Assigned to",lead.assigned_to],["First message",lead.first_message]]));
+        if (lead.customer_id) {
+          card.append(element("p","Linked to customer","muted"));
+        } else if (data.lead_conversion_enabled && ["owner","manager"].includes(staffRole)) {
+          const convert=element("button","Convert to customer");
+          convert.type="button";
+          convert.disabled=!lead.phone_e164;
+          convert.onclick=async()=>{
+            if(!confirm("Link this lead to the matching customer or create a new customer record?"))return;
+            convert.disabled=true;
+            try {
+              await api("convert_lead",{lead_id:lead.id});
+              $("status").textContent="Lead linked to customer.";
+              await showOperationsSection("customers_leads");
+            } catch(error) {
+              showError(error);
+              convert.disabled=false;
+            }
+          };
+          card.append(convert);
+        }
         target.append(card);
       }
       return;
