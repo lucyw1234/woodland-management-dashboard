@@ -1037,6 +1037,53 @@ async function showOperationsSection(id) {
       if(!(data.records||[]).length)target.append(element("p","No fundi assignments yet.","muted"));
       return;
     }
+    if(id==="materials_inventory"){
+      const materials=data.records||[],recipes=data.recipes||[],movements=data.movements||[];
+      target.append(element("p","Historical Airtable stock is not current stock. Verify physical quantities before recording movements. Automatic deductions remain disabled.","alert"));
+      target.append(element("h3",materials.length+" materials · "+materials.filter(m=>m.current_stock===null).length+" unverified · "+materials.filter(m=>m.stock_status==="low_stock").length+" low stock"));
+      const form=element("form",null,"item"),name=element("input"),category=element("input"),unit=element("input"),min=element("input");
+      let editing=null,requestId=crypto.randomUUID();
+      name.required=category.required=unit.required=min.required=true;name.maxLength=160;category.maxLength=100;unit.maxLength=40;min.type="number";min.min="0";min.max="1000000000";min.step="any";
+      const heading=element("h3","Register material");form.append(heading);
+      for(const [label,control] of [["Material name",name],["Category",category],["Unit",unit],["Reorder level",min]]){
+        const holder=element("label",label);holder.append(control);form.append(holder);
+      }
+      const save=element("button","Save material"),cancel=element("button","Cancel edit");save.type="submit";cancel.type="button";cancel.hidden=true;form.append(save,cancel);
+      cancel.onclick=()=>{editing=null;requestId=crypto.randomUUID();form.reset();unit.readOnly=false;heading.textContent="Register material";cancel.hidden=true;};
+      form.onsubmit=async event=>{event.preventDefault();if(save.disabled)return;save.disabled=true;
+        try{await api("save_material",{request_id:requestId,material_id:editing,name:name.value,category:category.value,unit:unit.value,reorder_level:Number(min.value)});$("status").textContent="Material saved.";await showOperationsSection(id);}
+        catch(error){showError(error);save.disabled=false;}
+      };
+      target.append(form);
+      for(const m of materials){
+        const card=element("article",null,"item");
+        card.append(element("h3",m.name),pill(m.stock_status),details([["Category",m.category],["Unit",m.unit],["Historical stock",m.historical_stock??"Not recorded"],["Verified stock",m.current_stock??"Not verified"],["Reorder level",m.reorder_level],["Last physical count",displayDate(m.stock_verified_at)]]));
+        const edit=element("button","Edit material");edit.type="button";
+        edit.onclick=()=>{editing=m.id;requestId=crypto.randomUUID();name.value=m.name;category.value=m.category;unit.value=m.unit;unit.readOnly=true;min.value=m.reorder_level;heading.textContent="Edit "+m.name;cancel.hidden=false;name.focus();};
+        const move=element("form",null,"item"),kind=element("select"),qty=element("input"),reason=element("input");
+        const choices=m.current_stock===null?[["opening","Verify opening stock"]]:[["received","Receive stock"],["consumed","Record consumption"],["adjustment","Adjust to physical count"]];
+        for(const [value,label] of choices){const option=element("option",label);option.value=value;kind.append(option);}
+        qty.type="number";qty.min="0";qty.max="1000000000";qty.step="any";qty.required=true;reason.required=true;reason.minLength=3;reason.maxLength=500;
+        for(const [label,control] of [["Movement",kind],["Quantity ("+m.unit+")",qty],["Reason / reference",reason]]){const holder=element("label",label);holder.append(control);move.append(holder);}
+        const submit=element("button","Record stock movement");submit.type="submit";move.append(submit);
+        const movementId=crypto.randomUUID();
+        move.onsubmit=async event=>{event.preventDefault();if(submit.disabled)return;if(!confirm("Record this stock movement for "+m.name+"?"))return;submit.disabled=true;
+          try{await api("record_material_movement",{request_id:movementId,material_id:m.id,kind:kind.value,amount:Number(qty.value),expected_stock:m.current_stock===null?null:Number(m.current_stock),reason:reason.value});$("status").textContent="Stock movement recorded.";await showOperationsSection(id);}
+          catch(error){showError(error);submit.disabled=false;}
+        };
+        card.append(edit,move);target.append(card);
+      }
+      target.append(element("h3","Original product recipes ("+recipes.length+")"),element("p","Review only. Catalogue mapping and approval are pending. No stock deductions use these recipes.","muted"));
+      const filter=element("select"),recipeList=element("div");
+      const all=element("option","All original product names");all.value="";filter.append(all);
+      for(const product of [...new Set(recipes.map(r=>r.original_product_name).filter(Boolean))].sort()){const opt=element("option",product);opt.value=product;filter.append(opt);}
+      function renderRecipes(){recipeList.replaceChildren();for(const r of recipes.filter(r=>!filter.value||r.original_product_name===filter.value)){const card=element("article",null,"item");card.append(element("h3",r.original_product_name||"Unnamed recipe"),details([["Material",r.material_name||"Missing / ambiguous"],["Quantity",r.quantity_required??"Not recorded"],["Unit",r.unit],["Review",r.review_status]]));recipeList.append(card);}}
+      filter.onchange=renderRecipes;target.append(filter,recipeList);renderRecipes();
+      target.append(element("h3","Recent stock movements (up to 200)"));
+      if(!movements.length)target.append(element("p","No verified stock movements yet.","muted"));
+      for(const m of movements){const card=element("article",null,"item");card.append(element("h3",m.material_name+" · "+m.movement_type),details([["Quantity change",m.quantity_delta],["Balance",m.balance_after],["Unit",m.unit],["Reason",m.reason],["Recorded by",m.recorded_by],["Date",displayDate(m.created_at)]]));target.append(card);}
+      return;
+    }
     if (id === "customers_leads") {
       const customers=data.customers || [];
       const leads=data.records || [];
