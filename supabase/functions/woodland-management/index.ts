@@ -222,7 +222,35 @@ Deno.serve(async(req)=>{
       return reply({records:orders,scope:"orders_delivery_date_only",mode:"read_only",delivery_jobs_configured:false,historical_migrated:false,operations_write_enabled:operationalTrackingEnabled&&["owner","manager"].includes(me.role)});
     }
     if(req.method==="GET"&&action==="materials_inventory"){
-      return reply({records:[],mode:"not_configured",historical_migrated:false,reason:"Material master, approved recipe versions and stock-movement ledger require verified opening stock and units. No operational Supabase materials tables exist yet."});
+      if(!["owner","manager"].includes(me.role))return reply({error:"Staff permission required"},403);
+      const [records,recipes,movements]=await Promise.all([
+        query("select id,name,category,unit,historical_stock,historical_stock_as_of,reorder_level,current_stock,stock_verified_at,active,case when current_stock is null then 'unverified' when current_stock<=reorder_level then 'low_stock' else 'in_stock' end stock_status from woodland.materials where active order by name,id"),
+        query("select r.airtable_record_id,r.original_product_name,m.name as material_name,m.unit,r.quantity_required,r.review_status,r.product_id from woodland.material_recipe_staging r left join woodland.materials m on m.airtable_record_id=r.material_source_id order by r.original_product_name,r.airtable_record_id"),
+        query("select s.id,s.material_id,m.name as material_name,m.unit,s.movement_type,s.quantity_delta,s.balance_after,s.reason,s.created_at,s.order_id,a.display_name as recorded_by from woodland.material_stock_movements s join woodland.materials m on m.id=s.material_id left join woodland.staff_accounts a on a.id=s.actor_id order by s.created_at desc,s.id limit 200")
+      ]);
+      return reply({records,recipes,movements,mode:"manual_inventory",automatic_deductions:false,historical_migrated:true});
+    }
+    if(req.method==="POST"&&["save_material","record_material_movement"].includes(action)){
+      if(!["owner","manager"].includes(me.role))return reply({error:"Staff permission required"},403);
+      const b=await req.json();
+      const uuid=(v:unknown)=>typeof v==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v);
+      const number=(v:unknown)=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=1000000000;
+      if(!uuid(b.request_id)||(b.material_id!=null&&!uuid(b.material_id)))return reply({error:"Invalid material request"},400);
+      try{
+        if(action==="save_material"){
+          if(typeof b.name!=="string"||typeof b.category!=="string"||typeof b.unit!=="string"||!number(b.reorder_level))return reply({error:"Check material details"},400);
+          const [saved]=await query("select woodland.save_material($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7::numeric) as id",[me.id,b.request_id,b.material_id??null,b.name,b.category,b.unit,b.reorder_level]);
+          return reply(saved);
+        }
+        if(!uuid(b.material_id)||typeof b.kind!=="string"||!number(b.amount)||(b.expected_stock!==null&&!number(b.expected_stock))||typeof b.reason!=="string"||(b.order_id!=null&&!uuid(b.order_id)))return reply({error:"Check stock movement details"},400);
+        const [saved]=await query("select woodland.record_material_movement($1::uuid,$2::uuid,$3::uuid,$4,$5::numeric,$6::numeric,$7,$8::uuid) as balance",[me.id,b.request_id,b.material_id,b.kind,b.amount,b.expected_stock,b.reason,b.order_id??null]);
+        return reply(saved);
+      }catch(error){
+        if(error.code==="42501")return reply({error:"Staff permission required"},403);
+        if(error.code==="22023")return reply({error:"Check material or stock movement details"},422);
+        if(error.code==="P0001")return reply({error:"Stock or material changed, stock is unverified or insufficient, or request conflicts. Refresh and check."},409);
+        throw error;
+      }
     }
     if(req.method==="GET"&&action==="workflow_status"){
       const rows=await query("select status,count(*)::int as total from woodland.business_events group by status order by status");
