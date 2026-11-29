@@ -924,7 +924,7 @@ $("payment-form").onsubmit=async event=>{
   finally{button.disabled=false;}
 };
 
-async function operationalTrackingForm(id, target) {
+async function operationalTrackingForm(id, target, fundis=[]) {
   const fundi=id==="fundi_management";
   const {orders,steps}=await api("operations_order_options&mode="+(fundi?"fundi":"delivery"));
   if(!orders.length)return;
@@ -932,9 +932,9 @@ async function operationalTrackingForm(id, target) {
   const order=element("select");
   order.required=true;
   fillSelect(order,orders,"Choose an order");
-  const worker=element("input");
+  const worker=element("select");
   worker.required=true;
-  worker.maxLength=160;
+  if(fundi)fillSelect(worker,fundis.filter(f=>f.active),"Choose a registered fundi");
   const responsibility=element("input");
   responsibility.required=true;
   responsibility.maxLength=200;
@@ -955,7 +955,7 @@ async function operationalTrackingForm(id, target) {
     const available=()=>fillSelect(step,steps.filter(row=>row.order_id===order.value),"No linked production step");
     order.addEventListener("change",available);
     available();
-    form.append(field("Worker name",worker,"worker"),field("Production responsibility",responsibility,"responsibility"),field("Production step",step,"step"));
+    form.append(field("Registered fundi",worker,"worker"),field("Production responsibility",responsibility,"responsibility"),field("Production step",step,"step"));
   }else{
     form.append(field("Delivery date and time (Nairobi)",date,"date"));
   }
@@ -971,7 +971,7 @@ async function operationalTrackingForm(id, target) {
     save.disabled=true;
     try{
       await api(fundi?"assign_fundi":"schedule_order_delivery",fundi
-        ? {order_id:selected.id,request_id:requestId,worker:worker.value,responsibility:responsibility.value,step_id:step.value||null}
+        ? {order_id:selected.id,request_id:requestId,fundi_id:worker.value,responsibility:responsibility.value,step_id:step.value||null}
         : {order_id:selected.id,version:selected.version,scheduled_at:date.value+"+03:00"});
       $("status").textContent=fundi?"Fundi assignment recorded.":"Delivery scheduled.";
       await showOperationsSection(id);
@@ -994,7 +994,48 @@ async function showOperationsSection(id) {
       return;
     }
     if(data.operations_write_enabled && (id==="fundi_management"||id==="deliveries")){
-      await operationalTrackingForm(id,target);
+      await operationalTrackingForm(id,target,data.fundis||[]);
+    }
+    if(id==="fundi_management"&&data.operations_write_enabled){
+      const fundis=data.fundis||[];
+      const registration=element("form",null,"item");
+      registration.append(element("h3","Register fundi"));
+      const name=element("input"),specialty=element("input"),phone=element("input");
+      name.required=specialty.required=true;name.maxLength=160;specialty.maxLength=200;phone.maxLength=40;phone.type="tel";
+      for(const [label,control] of [["Full name",name],["Specialization",specialty],["Phone (optional)",phone]]){
+        const holder=element("label",label);holder.append(control);registration.append(holder);
+      }
+      const save=element("button","Register fundi");save.type="submit";registration.append(save);
+      const requestId=crypto.randomUUID();
+      registration.onsubmit=async event=>{
+        event.preventDefault();if(save.disabled)return;save.disabled=true;
+        try{await api("register_fundi",{request_id:requestId,name:name.value,specialization:specialty.value,phone:phone.value});$("status").textContent="Fundi registered.";await showOperationsSection(id);}
+        catch(error){showError(error);save.disabled=false;}
+      };
+      if(["owner","manager"].includes(staffRole))target.prepend(registration);
+      target.append(element("h3","Registered fundis ("+fundis.length+" shown)"));
+      if(!fundis.length)target.append(element("p","Register a fundi before assigning work.","muted"));
+      for(const fundi of fundis){
+        const card=element("article",null,"item");
+        card.append(element("h3",fundi.name),details([["Specialization",fundi.specialization],["Phone",fundi.phone],["Active assignments",fundi.active_jobs],["Completed jobs",fundi.completed_jobs]]));
+        target.append(card);
+      }
+      target.append(element("h3","Assignment history"));
+      for(const job of data.records||[]){
+        const card=element("article",null,"item");
+        card.append(element("h3",job.worker_name),pill(job.status),details(config.fields(job)));
+        const next={assigned:"in_progress",in_progress:"completed"}[job.status];
+        if(next&&["owner","manager"].includes(staffRole)){
+          const advance=element("button",next==="in_progress"?"Start work":"Mark completed");advance.type="button";
+          advance.onclick=async()=>{if(!confirm("Update this assignment status?"))return;advance.disabled=true;
+            try{await api("update_fundi_assignment_status",{assignment_id:job.id,expected:job.status,status:next});$("status").textContent="Assignment updated.";await showOperationsSection(id);}
+            catch(error){showError(error);advance.disabled=false;}
+          };card.append(advance);
+        }
+        target.append(card);
+      }
+      if(!(data.records||[]).length)target.append(element("p","No fundi assignments yet.","muted"));
+      return;
     }
     if (id === "customers_leads") {
       const customers=data.customers || [];
