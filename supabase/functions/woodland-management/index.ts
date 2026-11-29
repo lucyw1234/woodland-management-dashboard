@@ -159,6 +159,27 @@ Deno.serve(async(req)=>{
       const steps=mode==="fundi" ? await query("select s.id,s.order_id,s.step_name as name from woodland.production_steps s join woodland.orders o on o.id=s.order_id where s.status <> 'completed' and o.status in ('confirmed','Received','In Production') order by s.updated_at desc limit 500") : [];
       return reply({orders,steps});
     }
+    if(req.method==="POST"&&["register_fundi","update_fundi_assignment_status"].includes(action)){
+      if(!operationalTrackingEnabled)return reply({error:"Operational tracking is unavailable"},503);
+      if(!["owner","manager"].includes(me.role))return reply({error:"Staff permission required"},403);
+      const b=await req.json();
+      const uuid=(v:unknown)=>typeof v==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v);
+      try{
+        if(action==="register_fundi"){
+          if(!uuid(b.request_id)||typeof b.name!=="string"||typeof b.specialization!=="string"||(b.phone!=null&&typeof b.phone!=="string"))return reply({error:"Check fundi details"},400);
+          const [saved]=await query("select woodland.register_fundi($1::uuid,$2::uuid,$3,$4,$5) as id",[me.id,b.request_id,b.name,b.specialization,b.phone??null]);
+          return reply(saved);
+        }
+        if(!uuid(b.assignment_id)||typeof b.expected!=="string"||typeof b.status!=="string")return reply({error:"Check assignment status"},400);
+        const [saved]=await query("select woodland.update_fundi_assignment_status($1::uuid,$2::uuid,$3,$4) as id",[me.id,b.assignment_id,b.expected,b.status]);
+        return reply(saved);
+      }catch(error){
+        if(error.code==="42501")return reply({error:"Staff permission required"},403);
+        if(error.code==="22023")return reply({error:"Check the required details or status"},422);
+        if(error.code==="P0001")return reply({error:"Record changed or request conflicts. Refresh and check."},409);
+        throw error;
+      }
+    }
     if(req.method==="POST"&&["assign_fundi","schedule_order_delivery"].includes(action)){
       if(!operationalTrackingEnabled)return reply({error:"Operational tracking is unavailable"},503);
       const fundi=action==="assign_fundi";
@@ -171,7 +192,10 @@ Deno.serve(async(req)=>{
           if(!isUuid(body.request_id)||(body.step_id!=null&&!isUuid(body.step_id)))return reply({error:"Invalid assignment or production step"},400);
           const worker=typeof body.worker==="string" ? body.worker.trim().slice(0,161) : "";
           const responsibility=typeof body.responsibility==="string" ? body.responsibility.trim().slice(0,201) : "";
-          const [saved]=await query("select woodland.assign_fundi($1::uuid,$2::uuid,$3::uuid,$4,$5,$6::uuid) as id",[me.id,body.request_id,body.order_id,worker,responsibility,body.step_id??null]);
+          if(body.fundi_id!=null&&!isUuid(body.fundi_id))return reply({error:"Choose a valid fundi"},400);
+          const [saved]=body.fundi_id
+            ? await query("select woodland.assign_registered_fundi($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,$6::uuid) as id",[me.id,body.request_id,body.order_id,body.fundi_id,responsibility,body.step_id??null])
+            : await query("select woodland.assign_fundi($1::uuid,$2::uuid,$3::uuid,$4,$5,$6::uuid) as id",[me.id,body.request_id,body.order_id,worker,responsibility,body.step_id??null]);
           return reply(saved);
         }
         if(typeof body.version!=="string"||body.version.length>48||typeof body.scheduled_at!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\+03:00$/.test(body.scheduled_at))
@@ -188,9 +212,10 @@ Deno.serve(async(req)=>{
     if(req.method==="GET"&&action==="fundi_management"){
       if(!["owner","manager","production"].includes(me.role))return reply({error:"Fundi assignments require an authorized manager or production role"},403);
       const rows=await query("select f.id,f.order_id,o.external_order_id,f.worker_name,f.role,f.status,f.notes,f.created_at"+
-        (operationalTrackingEnabled?",s.step_name":"")+" from woodland.fundi_assignments f left join woodland.orders o on o.id=f.order_id"+
+        (operationalTrackingEnabled?",s.step_name,f.fundi_id":"")+" from woodland.fundi_assignments f left join woodland.orders o on o.id=f.order_id"+
         (operationalTrackingEnabled?" left join woodland.production_steps s on s.id=f.production_step_id":"")+" order by f.created_at desc limit 100");
-      return reply({records:rows,scope:"supabase_live",historical_migrated:false,mode:"read_only",finance_fields_restricted:true,operations_write_enabled:operationalTrackingEnabled});
+      const fundis=operationalTrackingEnabled?await query("select f.id,f.full_name as name,f.specialization,f.phone,f.active,(select count(*)::int from woodland.fundi_assignments a where a.fundi_id=f.id and a.status in ('assigned','in_progress')) as active_jobs,(select count(*)::int from woodland.fundi_assignments a where a.fundi_id=f.id and a.status in ('completed','closed')) as completed_jobs from woodland.fundis f order by f.full_name,f.id limit 500"):[];
+      return reply({records:rows,fundis,scope:"supabase_live",historical_migrated:false,mode:"read_only",finance_fields_restricted:true,operations_write_enabled:operationalTrackingEnabled});
     }
     if(req.method==="GET"&&action==="deliveries"){
       const orders=await query("select o.id,o.external_order_id,o.status,o.delivery_date,o.created_at from woodland.orders o where o.delivery_date is not null order by o.delivery_date asc limit 100");
