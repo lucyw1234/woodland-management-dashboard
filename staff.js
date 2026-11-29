@@ -129,6 +129,7 @@ async function refresh() {
     } = await sb.auth.getSession();
     if (!session || !$("recovery-panel").classList.contains("hide")) return;
     staffRole = data.role || "";
+    document.querySelector('[data-tab="funding_management"]').classList.toggle("hide",staffRole!=="owner");
     $("pc").textContent = data.products ?? "—";
     $("hc").textContent = data.handoffs ?? "—";
     $("nav-count").textContent = data.handoffs ?? "";
@@ -851,6 +852,7 @@ $("order-draft-form").onsubmit=async (event)=>{
 };
 
 const operationsViews = {
+  funding_management: {action:"funding_management",summary:"Funding release awaiting approval"},
   customers_leads: {
     action: "customers_leads",
     key: "records",
@@ -1035,6 +1037,44 @@ async function showOperationsSection(id) {
         target.append(card);
       }
       if(!(data.records||[]).length)target.append(element("p","No fundi assignments yet.","muted"));
+      return;
+    }
+    if(id==="funding_management"){
+      if(staffRole!=="owner")return;
+      const summary=data.summary||{},orders=data.orders||[],sources=data.sources||[],payments=data.payments||[],allocations=data.allocations||[],expenses=data.expenses||[];
+      const names=new Map(orders.map(o=>[o.id,o.name]));
+      const labelOrder=id=>names.get(id)||id||"General business";
+      const totals=element("article",null,"item");
+      totals.append(element("h3","Recorded financial overview"),details([
+        ["Verified customer funds",money(summary.verified_customer_funds_kes)],
+        ["Other funds",money(summary.other_funds_kes)],
+        ["Total recorded inflows",money(summary.recorded_inflows_kes)],
+        ["Allocated budget",money(summary.allocated_kes)],
+        ["Actual expenses",money(summary.recorded_expenses_kes)],
+        ["Remaining allocation budget",money(summary.remaining_allocations_kes)],
+        ["Uncommitted recorded funds",money(summary.uncommitted_recorded_funds_kes)],
+        ["Recorded net cash flow",money(summary.recorded_net_cash_flow_kes)]
+      ]));
+      target.append(totals,element("p","Review only. These totals cover recorded transactions, not reconciled bank balances. No financial writes or Excel synchronization are enabled.","alert"));
+      const sections=element("div");
+      const choice=(items,required=true)=>{const c=element("select");c.required=required;fillSelect(c,items,"Choose an option");return c;};
+      const field=(type,max,required=true)=>{const c=element("input");c.type=type;c.required=required;if(type==="number"){c.min="0.01";c.step="0.01";c.max="99999999999999.99";}else if(max)c.maxLength=max;return c;};
+      const options=values=>values.map(x=>({id:x,name:x.replaceAll("_"," ")}));
+      const form=(title,fields)=>{const f=element("form",null,"item");f.append(element("h3",title));for(const [label,c] of fields){const holder=element("label",label);holder.append(c);f.append(holder);c.disabled=true;}const b=element("button","Pending financial release");b.type="submit";b.disabled=true;f.append(b);f.onsubmit=e=>e.preventDefault();return f;};
+      const orderOptions=orders.map(o=>({id:o.id,name:o.name}));
+      const sourceOptions=[...payments.map(p=>({id:"payment:"+p.id,name:"Verified payment "+p.external_payment_reference+" · "+money(p.remaining)})),...sources.map(s=>({id:"source:"+s.id,name:s.reference+" · "+money(s.remaining)}))];
+      const allocationOptions=allocations.map(a=>({id:a.id,name:labelOrder(a.order_id)+" · "+a.category+" · "+money(a.remaining)}));
+      sections.append(
+        form("Record additional funds",[["Source type",choice(options(["owner_capital","loan","other"]))],["Amount (KES)",field("number")],["Received date",field("date")],["Reference",field("text",160)],["Notes",field("text",500,false)]]),
+        form("Allocate funds to an order",[["Funding source",choice(sourceOptions)],["Order",choice(orderOptions)],["Category",choice(options(["materials","labour","transport","other"]))],["Amount (KES)",field("number")],["Notes",field("text",500,false)]]),
+        form("Record actual expense",[["Allocation (optional)",choice(allocationOptions,false)],["Order (optional)",choice(orderOptions,false)],["Category",choice(options(["materials","labour","transport","rent","utilities","advertising","other"]))],["Amount (KES)",field("number")],["Spent date",field("date")],["Payment reference",field("text",160)],["Description",field("text",500)],["Material receipt (optional)",choice((data.materials||[]).map(m=>({id:m.id,name:m.name+" · "+m.quantity_delta})),false)],["Fundi assignment (optional)",choice((data.jobs||[]).map(j=>({id:j.id,name:j.name+" · "+labelOrder(j.order_id)})),false)]])
+      );
+      target.append(sections);
+      function records(title,rows,render){target.append(element("h3",title+" ("+rows.length+")"));if(!rows.length)target.append(element("p","No recorded entries.","muted"));for(const r of rows){const c=element("article",null,"item");c.append(details(render(r)));target.append(c);}}
+      records("Verified customer funds",payments,p=>[["Order",labelOrder(p.order_id)],["Reference",p.external_payment_reference],["Amount",money(p.amount_kes)],["Unallocated source amount",money(p.remaining)]]);
+      records("Additional funding sources",sources,s=>[["Type",s.source_type],["Reference",s.reference],["Amount",money(s.amount_kes)],["Date",s.received_on]]);
+      records("Funding allocations",allocations,a=>[["Order",labelOrder(a.order_id)],["Category",a.category],["Allocated",money(a.amount_kes)],["Remaining",money(a.remaining)]]);
+      records("Recent expenses (up to 200)",expenses,e=>[["Order",labelOrder(e.order_id)],["Category",e.category],["Reference",e.reference],["Amount",money(e.amount_kes)],["Date",e.spent_on],["Description",e.description]]);
       return;
     }
     if(id==="materials_inventory"){
