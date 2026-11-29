@@ -221,6 +221,27 @@ Deno.serve(async(req)=>{
       const orders=await query("select o.id,o.external_order_id,o.status,o.delivery_date,o.created_at from woodland.orders o where o.delivery_date is not null order by o.delivery_date asc limit 100");
       return reply({records:orders,scope:"orders_delivery_date_only",mode:"read_only",delivery_jobs_configured:false,historical_migrated:false,operations_write_enabled:operationalTrackingEnabled&&["owner","manager"].includes(me.role)});
     }
+    // Funding release is opt-in and read-only until recovery and separate write approval.
+    if(action==="funding_management"||action==="funding_command"){
+      if(me.role!=="owner")return reply({error:"Owner permission required"},403);
+      if(Deno.env.get("WOODLAND_FUNDING_REPORTING_ENABLED")!=="true")return reply({mode:"not_configured",reason:"Funding Management is staged. Financial recovery and release approval are outstanding."});
+      if(req.method==="GET"&&action==="funding_management"){
+        const [summary,sources,payments,allocations,expenses,orders,materials,jobs]=await Promise.all([
+          query("select * from woodland.funding_overview"),
+          query("select s.*,s.amount_kes-coalesce((select sum(a.amount_kes) from woodland.funding_allocations a where a.funding_source_id=s.id),0) as remaining from woodland.funding_sources s order by received_on desc,id"),
+          query("select p.id,p.order_id,p.amount_kes,p.external_payment_reference,p.payment_date,p.amount_kes-coalesce((select sum(a.amount_kes) from woodland.funding_allocations a where a.payment_id=p.id),0) as remaining from woodland.order_payments p where p.verification_status='verified' order by p.payment_date desc,p.id"),
+          query("select a.*,a.amount_kes-coalesce((select sum(e.amount_kes) from woodland.funding_expenses e where e.allocation_id=a.id),0) as remaining from woodland.funding_allocations a order by a.created_at desc,a.id"),
+          query("select * from woodland.funding_expenses order by spent_on desc,id limit 200"),
+          query("select id,coalesce(external_order_id,id::text) name,status from woodland.orders where status in ('confirmed','Received','In Production','Ready') order by created_at desc"),
+          query("select s.id,s.order_id,m.name,s.quantity_delta,s.created_at from woodland.material_stock_movements s join woodland.materials m on m.id=s.material_id where s.movement_type='received' order by s.created_at desc limit 500"),
+          query("select id,order_id,worker_name as name from woodland.fundi_assignments order by created_at desc limit 500")
+        ]);
+        return reply({summary:summary[0],sources,payments,allocations,expenses,orders,materials,jobs,write_enabled:false,excel_sync:false,mode:"review"});
+      }
+      // Intentionally no live write route in this release. A later approved migration
+      // and backend release must add the execution grant, reversal controls and write route.
+      return reply({error:"Funding transactions are not enabled"},503);
+    }
     if(req.method==="GET"&&action==="materials_inventory"){
       if(!["owner","manager"].includes(me.role))return reply({error:"Staff permission required"},403);
       const [records,recipes,movements]=await Promise.all([
