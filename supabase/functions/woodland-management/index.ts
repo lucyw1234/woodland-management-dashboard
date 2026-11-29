@@ -350,7 +350,14 @@ Deno.serve(async(req)=>{
             ?"with changed as (update woodland.customers set full_name=$2,phone=$3,email=$4,notes=$5,updated_at=now() where id=$1::uuid and updated_at=$6::timestamptz returning id,updated_at),audit as (insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id) select 'customer',id,'updated',$7::uuid from changed returning id) select changed.id,changed.updated_at from changed join audit on true"
             :"with changed as (insert into woodland.customers(full_name,phone,email,notes,source,created_by) values($1,$2,$3,$4,'dashboard',$5::uuid) returning id,updated_at),audit as (insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id) select 'customer',id,'created',$5::uuid from changed returning id) select changed.id,changed.updated_at from changed join audit on true";
           const params=isUpdate?[b.id,name,phone||null,email||null,notes||null,b.expected_updated_at,me.id]:[name,phone||null,email||null,notes||null,me.id];
-          const rows=await query(q,params);
+          let rows;
+          try {
+            rows=await query(q,params);
+          } catch(error) {
+            if(error.code==="23505"&&error.constraint_name==="woodland_customers_normalized_phone_unique")
+              return reply({error:"A customer with this phone number already exists. Select or edit the existing customer instead."},409);
+            throw error;
+          }
           if(!rows.length)return reply({error:"Customer changed elsewhere. Refresh before retrying."},409);
           return reply({ok:true,...rows[0],external_sync:"disabled"});
         }
