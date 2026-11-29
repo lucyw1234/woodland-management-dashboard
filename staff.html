@@ -189,6 +189,7 @@
             ><button type="button" data-tab="fundi_management"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Fundi Management</span></button
             ><button type="button" data-tab="deliveries"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Deliveries</span></button
             ><button type="button" data-tab="materials_inventory"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Materials & Inventory</span></button
+            ><button type="button" data-tab="funding_management" class="hide"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Funding Management</span></button>
             ><button type="button" data-tab="workflow_status">
               <svg
                 aria-hidden="true"
@@ -775,6 +776,12 @@
               <p class="muted">Airtable Materials and Product Recipes have been audited. We will not display invented stock quantities or create material transactions before validating units, costs and opening balances.</p>
               <p class="alert ops-safety-note">Review stage: read-only. No legacy Airtable import, Excel write or customer notification is triggered here.</p>
               <div class="ops-results" id="materials_inventory-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
+            </section>
+            <section class="panel tab hide" id="funding_management">
+              <div class="ops-section-head"><h2>Funding Management</h2><span class="ops-section-label">Owner review</span></div>
+              <p class="muted">Verified customer payments, additional funding, allocations and actual expenses. Recorded cash flow is not a reconciled bank balance.</p>
+              <p class="alert ops-safety-note">Financial writes and Excel synchronization are disabled pending recovery, reconciliation and approval.</p>
+              <div class="ops-results" id="funding_management-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
             </section>
             <section class="panel tab hide" id="workflow_status">
               <h2>Automation readiness</h2>
