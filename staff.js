@@ -278,13 +278,29 @@ async function conversation(handoff) {
     const direction = String(message.direction || "").toLowerCase();
     const customer = ["inbound", "incoming", "customer"].includes(direction);
     bubble.dataset.kind = customer ? "customer" : "internal";
-    bubble.append(
-      element(
-        "strong",
-        customer ? "Customer" : titleCase(direction || "System"),
-      ),
-      document.createTextNode(message.message_text || ""),
-    );
+    const sender = customer ? "Customer" : message.sender_kind === "ai" ? "Woodland AI" : message.sender_kind === "staff" ? "Woodland staff" : "Outgoing message";
+    bubble.append(element("strong", sender));
+    if (message.message_type === "image" && typeof message.media_url === "string" &&
+        /^https:\/\/xwhxvzlsawfktnezogng\.supabase\.co\/storage\/v1\/object\/public\/woodland-approved-product-photos\/[a-zA-Z0-9/_-]+\.(?:jpg|jpeg|png|webp)$/.test(message.media_url)) {
+      const photo = element("img", null, "conversation-photo");
+      photo.src = message.media_url;
+      photo.alt = "Product photograph sent on WhatsApp";
+      photo.loading = "lazy";
+      photo.style.display = "block";
+      photo.style.maxWidth = "min(100%, 260px)";
+      photo.style.height = "auto";
+      photo.style.borderRadius = "10px";
+      photo.style.margin = "8px 0";
+      bubble.append(photo);
+    }
+    bubble.append(document.createTextNode(message.message_text || ""));
+    const stamp = new Date(message.event_timestamp || message.created_at);
+    const time = Number.isFinite(stamp.getTime()) ? stamp.toLocaleString("en-KE", { timeZone: "Africa/Nairobi", dateStyle: "medium", timeStyle: "short" }) : "";
+    const status = !customer && message.processing_status === "accepted" ? " · Accepted by WhatsApp gateway" : "";
+    const meta = element("small", time + status, "muted");
+    meta.style.display = "block";
+    meta.style.marginTop = "6px";
+    bubble.append(meta);
     $("messages").append(bubble);
   }
   if (!data.messages?.length)
