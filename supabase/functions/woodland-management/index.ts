@@ -1,3 +1,4 @@
+import { showroom } from "./showroom.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 import postgres from "npm:postgres@3.4.7";
 const BASE=Deno.env.get("SUPABASE_URL")||"";
@@ -70,6 +71,11 @@ Deno.serve(async(req)=>{
     }
     if(!staff.length)return reply({error:"Account not authorised for Woodland staff access"},403);
     const me=staff[0];
+    if(action?.startsWith("showroom_")){
+      if(Deno.env.get("WOODLAND_SHOWROOM_OPERATIONS_ENABLED")==="false")
+        return reply({error:"Showroom Orders is temporarily unavailable"},503);
+      return await showroom(req,u,action,me,query,reply,BASE);
+    }
     if(req.method==="GET"&&action==="overview"){
       const x=await query("select (select count(*) from woodland.products)::int products,(select count(*) from woodland.leads)::int leads,(select count(*) from woodland.handoff_requests where request_status in ('pending','acknowledged'))::int handoffs");
       return reply({...x[0],role:me.role});
@@ -260,7 +266,7 @@ Deno.serve(async(req)=>{
     if(req.method==="GET"&&action==="conversation"){
       const id=u.searchParams.get("id")||"";
       if(!/^[0-9a-f-]{36}$/i.test(id))return reply({error:"Invalid conversation id"},400);
-      const messages=await query("select direction,message_text,message_type,created_at from woodland.message_events where conversation_id=$1::uuid order by created_at desc limit 100",[id]);
+      const messages=await query("select direction,message_text,message_type,sender_kind,media_url,processing_status,created_at,event_timestamp from woodland.message_events where conversation_id=$1::uuid order by coalesce(event_timestamp,created_at) desc,created_at desc,id desc limit 100",[id]);
       const drafts=await query("select body,status,created_at from woodland.staff_outbound_messages where conversation_id=$1::uuid order by created_at desc limit 30",[id]);
       return reply({messages:messages.reverse(),drafts:drafts.reverse()});
     }

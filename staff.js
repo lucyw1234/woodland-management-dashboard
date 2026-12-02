@@ -20,13 +20,14 @@ async function api(action, data) {
   for (const [key, value] of new URLSearchParams(chunks.slice(1).join("&"))) {
     u.searchParams.set(key, value);
   }
+  const multipart = data instanceof FormData;
   const r = await fetch(u, {
     method: data ? "POST" : "GET",
     headers: {
       Authorization: "Bearer " + session.access_token,
-      "Content-Type": "application/json",
+      ...(multipart ? {} : { "Content-Type": "application/json" }),
     },
-    body: data ? JSON.stringify(data) : undefined,
+    body: multipart ? data : data ? JSON.stringify(data) : undefined,
   });
   const j = await r.json();
   if (!r.ok) throw Error(j.error || "Request failed");
@@ -1330,7 +1331,7 @@ function selectTab(tab) {
 
 for (const button of document.querySelectorAll("nav button"))
   button.onclick = () => selectTab(button.dataset.tab);
-const showroom = bindShowroom({ api, money, role: () => staffRole, showLegacyOrders, enabled: false });
+const showroom = bindShowroom({ api, money, showLegacyOrders, isEnabled: () => ["owner", "manager"].includes(staffRole) });
 for (const id of ["all-attention", "open-conversations", "notifications"])
   $(id).onclick = () => selectTab("handoffs");
 $("nav-open").onclick = () =>

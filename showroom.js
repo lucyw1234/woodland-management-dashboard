@@ -2,7 +2,6 @@ const types = {custom:"Custom / New Order",ready_made:"Ready-Made Purchase",repa
 const sources = {walk_in:"Walk-in",online:"Online",returning:"Returning Customer",referral:"Referral",other:"Other"};
 const transport = {free:"Free Delivery",client:"Client Pays Transport",shared:"Shared Transport, 50/50"};
 const statuses = {draft:"Draft",received:"Received","in production":"In Production",ready:"Ready",delivered:"Delivered",cancelled:"Cancelled"};
-const receiptStatus = {draft:"Awaiting approval",approved:"Approved",generating:"Generating",issued:"Generated",failed:"Generation failed",cancelled:"Cancelled"};
 const byId = (id) => document.getElementById(id);
 const node = (tag,text) => {
   const item = document.createElement(tag);
@@ -112,10 +111,10 @@ function lookup(parent,label,name,initial,search,format) {
   return {select,shell};
 }
 
-export function bindShowroom({api: request,money,role,showLegacyOrders,enabled}) {
-  const unavailable = "Showroom Orders is unavailable until activation.";
+export function bindShowroom({api: request,money,showLegacyOrders,isEnabled}) {
+  const unavailable = "Showroom Orders requires Owner or Manager access.";
   const api = (action, data) => {
-    if (!enabled) return Promise.reject(new Error(unavailable));
+    if (!isEnabled()) return Promise.reject(new Error(unavailable));
     return request(action, data);
   };
   const results=byId("showroom-results");
@@ -125,7 +124,6 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
   const search=byId("showroom-search");
   const sales=byId("showroom-type");
   const filter=byId("showroom-status");
-  for (const control of [search,sales,filter]) control.disabled=!enabled;
   let page=0, view="all", listRequest=0, openRequest=0, timer, busy=false;
   options(sales,types,"All sales types");
   options(filter,statuses,"All statuses");
@@ -158,65 +156,25 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
     holder.append(control);
     return holder;
   }
-  function receiptLink(row) {
-    if (row.status!=="issued" || !row.document_url) return "—";
-    if(row.document_provider==="woodland-private")return button("Load PDF link",async(event)=>{
-      const control=event.currentTarget;
-      try {
-        const {url}=await get("showroom_receipt_document",{id:row.id});
-        const link=node("a","Open PDF");
-        link.href=url;link.target="_blank";link.rel="noopener";control.replaceWith(link);
-      } catch(error){results.prepend(node("p",errorText(error)));}
-    });
-    try {
-      const url=new URL(row.document_url);
-      if (url.protocol!=="https:") return "—";
-      const link=node("a","Open PDF");
-      link.href=url.href;
-      link.target="_blank";
-      link.rel="noopener";
-      return link;
-    } catch {return "—";}
-  }
-  function receiptAction(row){
-    if(!["owner","accounts"].includes(role()) || !row.showroom_order)return "—";
-    const approve=row.status==="draft";
-    if(!approve && !(row.approved_showroom && ["approved","failed","generating"].includes(row.status)))return "—";
-    return button(approve?"Approve receipt":"Generate PDF",async(event)=>{
-      if(approve && !confirm("Approve this receipt from the verified payment?"))return;
-      const control=event.currentTarget;
-      control.disabled=true;
-      try {await api((approve?"showroom_receipt_approve":"showroom_receipt_generate")+"&"+new URLSearchParams({id:row.id}),{});await refresh();}
-      catch(error){await refresh();results.prepend(node("p",errorText(error)));}
-    });
-  }
   async function refresh() {
     const serial=++listRequest;
     results.replaceChildren(node("p","Loading…"));
     byId("showroom-pagination").hidden=true;
-    const isReceipts=view==="receipts";
-    byId("showroom-type-label").hidden=isReceipts;
+    const enabled=isEnabled();
+    byId("showroom-new").disabled=!enabled;
     byId("showroom-status-label").hidden=view!=="all";
-    search.placeholder=isReceipts?"Receipt number, order or customer":"Order number, customer or product";
+    for (const control of [search,sales,filter]) control.disabled=!enabled;
     if (!enabled) {
-      const headers = isReceipts
-        ? ["Receipt","Order","Customer","Verified payment","Status","PDF","Generation error","Action"]
-        : view==="fabric"
-          ? ["Order","Customer","Product","Fabric code","Supplier","Photo","Quantity","Responsible staff","Purchase status"]
-          : ["Order","Customer","Sales type","Product","Total payable","Verified balance","Status","Expected delivery","Served by"];
-      results.replaceChildren(node("p",unavailable),table(headers,[]));
+      results.replaceChildren(node("p",unavailable));
       return;
     }
     try {
-      const data=await get(isReceipts?"showroom_receipts":"showroom_orders",
+      const data=await get("showroom_orders",
         {q:search.value.trim(),page,view,type:sales.value,status:view==="all"?filter.value:""});
       if(serial!==listRequest) return;
       if (data.total!=null) byId("oc").textContent=data.total;
-      const rows=data.orders || data.receipts;
-      if (!rows.length) results.replaceChildren(node("p",isReceipts?"No matching receipts.":"No matching orders."));
-      else if (isReceipts) results.replaceChildren(table(
-        ["Receipt","Order","Customer","Verified payment","Status","PDF","Generation error","Action"],
-        rows.map(r=>[r.receipt_number,r.external_order_id,r.customer_name,money(r.amount_kes,"—"),receiptStatus[r.status]||r.status,receiptLink(r),r.last_error,receiptAction(r)])));
+      const rows=data.orders;
+      if (!rows.length) results.replaceChildren(node("p","No matching orders."));
       else if (view==="fabric") results.replaceChildren(table(
         ["Order","Customer","Product","Fabric code","Supplier","Photo","Quantity","Responsible staff","Purchase status"],
         rows.map(r=>[orderButton(r),r.customer_name,r.product_name,r.fabric_code,r.fabric_source,
@@ -227,7 +185,7 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
             catch(error){results.prepend(node("p",errorText(error)));}
           })])));
       else results.replaceChildren(table(
-        ["Order","Customer","Sales type","Product","Total payable","Verified balance","Status","Expected delivery","Served by"],
+        ["Order","Customer","Sales type","Product","Quoted total","Outstanding balance","Status","Expected delivery","Served by"],
         rows.map(r=>[orderButton(r),r.customer_name,types[r.sales_type],r.product_name,money(r.total_payable_kes,"—"),
           money(r.balance_kes,"—"),status(r.status),nairobi(r.delivery_date),r.served_by_name])));
       byId("showroom-pagination").hidden=!page&&!data.more;
@@ -265,15 +223,11 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
     const serial=++openRequest;
     byId("showroom-dialog-title").textContent="New Order";
     editor.replaceChildren(node("h3","Choose a sales type"));
-    say(enabled ? "" : "Saving, customer lookup, staff assignment and photo upload are unavailable until activation.");
+    say("");
     dialog.showModal();
     for (const [type,label] of Object.entries(types)) {
       editor.append(button(label,async()=>{
         dialog.scrollTop=0;
-        if (!enabled) {
-          render(type,{staff:[]});
-          return;
-        }
         say("Loading staff…");
         try {
           const staff=await api("showroom_staff");
@@ -285,10 +239,11 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
     }
   }
   function render(type,staff,detail={}) {
+    const enabled=isEnabled();
     const order=detail.order || {};
     const id=order.id || (enabled ? crypto.randomUUID() : null);
     const locked=Boolean(order.id && order.status!=="draft");
-    const closed=["cancelled","Delivered"].includes(order.status);
+    const closed=locked;
     const staffOptions=Object.fromEntries(staff.staff.map(person=>[person.id,person.display_name]));
     const specs=order.customer_specifications || {};
     byId("showroom-dialog-title").textContent=order.external_order_id || types[type];
@@ -358,20 +313,27 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
     ];
 
     const pricing=group(form,"Pricing and transport");
-    field(pricing,"Sales price (KES)","quoted_total_kes",order.quoted_total_kes,{type:"number",min:0,max:9999999999.99,step:".01",disabled:locked});
+    field(pricing,"Agreed sales price (KES)","quoted_total_kes",order.quoted_total_kes,{type:"number",min:0,max:9999999999.99,step:".01",disabled:locked});
     field(pricing,"Payment arrangement","payment_arrangement",order.payment_arrangement||"full",
       {choices:{full:"Full Payment",installments:"Installments (Lipa Mdogo Mdogo)"},required:true,disabled:locked});
-    field(pricing,"Transport agreement","transport_agreement",order.transport_agreement,{choices:transport,disabled:locked,placeholder:"Required before confirmation"});
+    field(pricing,"Transport agreement","transport_agreement",order.transport_agreement,{choices:transport,disabled:locked,placeholder:"Choose an agreement"});
     field(pricing,"Agreed transport amount (KES)","transport_amount_kes",order.transport_amount_kes,{type:"number",min:0,max:9999999999.99,step:".01",disabled:locked});
     field(pricing,"Transport notes","transport_notes",order.transport_notes,{maxLength:1000,textarea:true,wide:true,disabled:locked});
 
     const delivery=group(form,"Production and delivery");
     field(delivery,"Production ready","production_ready",order.production_ready,{type:"checkbox"});
-    field(delivery,"Timeline from confirmation (days)","timeline_days",order.timeline_days,{type:"number",min:0,max:3650,disabled:locked});
-    field(delivery,"Scheduled delivery time (Nairobi)","scheduled_delivery_time",order.scheduled_delivery_time,{type:"time"});
-    if(order.delivery_date) delivery.append(node("p","Expected "+nairobi(order.delivery_date)+(order.delivery_override_reason?" · "+order.delivery_override_reason:"")));
+    field(delivery,"Production timeline (days)","timeline_days",order.timeline_days,{type:"number",min:0,max:3650,disabled:locked});
+    const expectedDate=order.delivery_date ? new Intl.DateTimeFormat("sv-SE",{
+      timeZone:"Africa/Nairobi",year:"numeric",month:"2-digit",day:"2-digit"
+    }).format(new Date(order.delivery_date)) : "";
+    const expected=field(delivery,"Expected delivery date (Nairobi)","expected_delivery_date",expectedDate,{type:"date"});
+    const scheduled=field(delivery,"Scheduled delivery time (Nairobi)","scheduled_delivery_time",order.scheduled_delivery_time,{type:"time"});
+    scheduled.oninput=()=>{expected.required=Boolean(scheduled.value);};
+    scheduled.oninput();
+    if(order.delivery_date) delivery.append(node("p","Expected "+nairobi(order.delivery_date,Boolean(order.scheduled_delivery_time))+(order.delivery_override_reason?" · "+order.delivery_override_reason:"")));
 
     const media=group(form,"Photos");
+    media.append(node("p","Choose JPG, PNG or WebP photos up to 4 MB each. Export HEIC photos as JPEG before uploading."));
     const files=new Map();
     for(const [kind,label] of [["inspiration","Inspiration photos"],["repair","Repair photos"],["fabric","Fabric photos"]]){
       if(kind==="repair"&&type!=="repair")continue;
@@ -404,7 +366,8 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
       }
     }
     let savedRecord=null;
-    const uploaded=new WeakMap();
+    let lastSavedDetails;
+    const uploaded=new Map();
     form.onsubmit=async(event)=>{
       event.preventDefault();
       if(!enabled || busy)return;
@@ -418,6 +381,9 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
         delete data[key];
       }
       const photos=[...files].flatMap(([kind,input])=>input.disabled?[]:[...input.files].map(file=>({kind,file})));
+      if(photos.some(({file})=>/\.hei[cf]$/i.test(file.name))){
+        say("Export HEIC photos as JPEG, then select them again.");return;
+      }
       if(photos.some(({file})=>!["image/jpeg","image/png","image/webp"].includes(file.type)||!file.size||file.size>4194304)){
         say("Choose JPG, PNG or WebP photos up to 4 MB each.");return;
       }
@@ -425,12 +391,27 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
       if(!data.fabric_required)for(const key of ["fabric_code","fabric_source","fabric_quantity","fabric_assignee"])data[key]=null;
       if(locked){delete data.customer_id;delete data.ready_made_id;}
       await run(async()=>{
-        savedRecord=await api("showroom_save",{...data,id,sales_type:type,
-          operation:order.id||savedRecord?"edit":"create",version:savedRecord?.version||order.version,
-          customer_specifications:specification});
+        const details={...data,id,sales_type:type,customer_specifications:specification};
+        const serialized=JSON.stringify(Object.entries(details).sort());
+        if(serialized!==lastSavedDetails){
+          savedRecord=await api("showroom_save",{...details,
+            operation:order.id||savedRecord?"edit":"create",version:savedRecord?.version||order.version});
+          lastSavedDetails=serialized;
+          if(savedRecord.customer_id && !details.customer_id){
+            existing.select.add(new Option([name.value,phone.value].join(" · "),savedRecord.customer_id));
+            existing.select.value=savedRecord.customer_id;
+            existing.select.dispatchEvent(new Event("change"));
+            delete details.customer_name;
+            delete details.customer_phone;
+            details.customer_id=savedRecord.customer_id;
+            lastSavedDetails=JSON.stringify(Object.entries(details).sort());
+          }
+        }
         for(const {kind,file} of photos){
-          let attachment=uploaded.get(file);
-          if(!attachment){attachment=crypto.randomUUID();uploaded.set(file,attachment);}
+          const digest=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
+          const key=kind+":"+Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");
+          let attachment=uploaded.get(key);
+          if(!attachment){attachment=crypto.randomUUID();uploaded.set(key,attachment);}
           const formData=new FormData();
           formData.append("attachment",attachment);
           formData.append("kind",kind);
@@ -439,85 +420,11 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
           catch(error){throw Error("Order "+savedRecord.number+" saved. "+file.name+" upload failed. Save again to retry. "+errorText(error));}
         }
         await openOrder(id);
-        say("Order saved.");
+        say("Order "+savedRecord.number+" saved.");
         await refresh();
       });
     };
 
-    function transition(label,operation,reason=false){
-      controls.append(button(label,async()=>{
-        const input={id,version:order.version,operation};
-        if(reason){
-          input.reason=prompt("Reason (5–400 characters)");
-          if(input.reason===null)return;
-        }
-        if(!confirm(label+" for "+order.external_order_id+"?"))return;
-        await run(async()=>{
-          await api("showroom_save",input);
-          await openOrder(id);
-          await refresh();
-        });
-      }));
-    }
-    if(order.status==="draft")transition("Confirm order","confirm");
-    if(order.status==="Received" && type!=="ready_made")transition("Start production","start");
-    if(order.status==="In Production" || (order.status==="Received" && type==="ready_made"))transition("Mark ready","ready");
-    if(order.status==="Ready")transition("Mark delivered","deliver");
-    if(order.id && !closed && (order.status==="draft" || ["owner","manager"].includes(role())))transition("Cancel order","cancel",true);
-    if(locked && !closed && ["owner","manager"].includes(role())){
-      const override=group(form,"Delivery date override");
-      const date=field(override,"New Nairobi delivery date","",null,{type:"date"});
-      const reason=field(override,"Override reason","",null,{minLength:5,maxLength:400});
-      override.append(button("Apply override",()=>run(async()=>{
-        await api("showroom_save",{id,version:order.version,operation:"override",date:date.value||null,reason:reason.value});
-        await openOrder(id);
-        await refresh();
-      })));
-    }
-    if(order.id && type!=="ready_made" && (detail.steps?.length || ["Received","In Production"].includes(order.status))){
-      const section=node("section");
-      section.append(node("h3","Production steps"));
-      editor.append(section);
-      for(const step of detail.steps || []){
-        section.append(node("p",[step.step_name,step.status,step.assignee,step.target_date].filter(Boolean).join(" · ")));
-      }
-      if(["owner","manager"].includes(role()) && ["Received","In Production"].includes(order.status)){
-        const chooser=node("select");
-        chooser.setAttribute("aria-label","Select production step");
-        options(chooser,Object.fromEntries((detail.steps||[]).map(step=>[step.id,step.step_name])),"New production step");
-        section.append(chooser);
-        const stepForm=node("form");
-        section.append(stepForm);
-        const stepFields=group(stepForm,"Step details");
-        const stepName=field(stepFields,"Step name","name",null,{required:true,minLength:2,maxLength:120});
-        const stepStaff=field(stepFields,"Assigned staff","staff",null,{choices:staffOptions,placeholder:"Unassigned"});
-        const stepDate=field(stepFields,"Target date (Nairobi)","target_date",null,{type:"date"});
-        const stepStatus=field(stepFields,"Step status","status","pending",{choices:{pending:"Pending",in_progress:"In progress",blocked:"Blocked",completed:"Completed"},required:true});
-        const stepNotes=field(stepFields,"Step notes","notes",null,{textarea:true,maxLength:1000,wide:true});
-        const saveStep=node("button","Save production step");
-        saveStep.type="submit";
-        stepForm.append(saveStep);
-        let editing;
-        chooser.onchange=()=>{
-          editing=detail.steps.find(step=>step.id===chooser.value);
-          stepName.value=editing?.step_name||"";
-          stepStaff.value=editing?.assigned_staff_id||"";
-          stepDate.value=editing?.target_date||"";
-          stepStatus.value=editing?.status||"pending";
-          stepNotes.value=editing?.notes||"";
-        };
-        stepForm.onsubmit=event=>{
-          event.preventDefault();
-          return run(async()=>{
-            await api("showroom_step&"+new URLSearchParams({id}),{id:editing?.id,version:editing?.version,
-              name:stepName.value,staff:stepStaff.value||null,target_date:stepDate.value||null,
-              status:stepStatus.value,notes:stepNotes.value});
-            await openOrder(id);
-            say("Production step saved.");
-          });
-        };
-      }
-    }
     if(order.id){
       const payments=group(form,"Verified payments");
       payments.append(node("p","Verified "+money(order.verified_payments_kes,"—")+" · Balance "+money(order.balance_kes,"—")));
@@ -525,25 +432,6 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
         payments.append(node("p","Furniture "+money(order.quoted_total_kes)+" · Customer transport "+
           money(order.customer_transport_kes)+" · Total payable "+money(order.total_payable_kes)));
       }
-      if(order.confirmed_at && order.status!=="cancelled")payments.append(button("Download invoice PDF",async()=>{
-        await run(async()=>{
-          const pdf=await get("showroom_receipt_invoice",{id});
-          const url=URL.createObjectURL(pdf);
-          const download=node("a");
-          download.href=url;
-          download.download=order.external_order_id+"-invoice.pdf";
-          download.click();
-          setTimeout(()=>URL.revokeObjectURL(url),30000);
-          say("Invoice downloaded.");
-        });
-      }));
-      for(const payment of detail.payments||[]){
-        payments.append(node("p",[money(payment.amount_kes),payment.payment_method,payment.external_payment_reference,payment.verification_status].filter(Boolean).join(" · ")));
-      }
-      payments.append(button("Open Payments & Receipts",()=>{
-        dialog.close();
-        document.querySelector('[data-tab="payments_receipts"]').click();
-      }));
     }
   }
   async function run(operation) {
@@ -553,7 +441,7 @@ export function bindShowroom({api: request,money,role,showLegacyOrders,enabled})
     editor.inert=true;
     say("Saving…");
     try {await operation();}
-    catch(error){say(errorText(error));}
+    catch(error){say(errorText(error));message.scrollIntoView({block:"nearest"});}
     finally{busy=false;editor.inert=false;byId("showroom-close").disabled=false;}
   }
   byId("showroom-new").onclick=newOrder;
