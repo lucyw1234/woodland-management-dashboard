@@ -3,7 +3,7 @@ import type { Query } from "../functions/woodland-management/showroom.ts";
 
 Deno.test("private download, delivery acknowledgment, and safe resend", async () => {
   for (const [name,value] of Object.entries({
-    WOODLAND_PHASE2_FINANCE_ENABLED:"true",WOODLAND_PHASE2_WHATSAPP_ENABLED:"true",
+    WOODLAND_PHASE2_ACCEPTANCE_PROJECT_URL:"https://edge.test",WOODLAND_PHASE2_TEST_RECIPIENT:"254755555010",WOODLAND_PHASE2_FINANCE_ENABLED:"true",WOODLAND_PHASE2_WHATSAPP_ENABLED:"true",
     WOODLAND_EVOLUTION_URL:"https://evolution.test",WOODLAND_EVOLUTION_KEY:"synthetic",
     WOODLAND_RECEIPT_WEBHOOK_SECRET:"synthetic-test-secret",SUPABASE_SERVICE_ROLE_KEY:"synthetic",
   })) Deno.env.set(name,value);
@@ -53,7 +53,7 @@ Deno.test("private download, delivery acknowledgment, and safe resend", async ()
   const event=(secret:string,s:string,phone=recipient)=>receiptDeliveryUpdate(new Request("https://dashboard.test",{
     method:"POST",headers:{"X-Woodland-Receipt-Secret":secret},
     body:JSON.stringify({instance:"Woodland",event:"messages.update",data:{status:s,keyId:provider,fromMe:true,remoteJid:phone+"@s.whatsapp.net"}}),
-  }),query,reply);
+  }),query,reply,"https://edge.test");
   try {
     equal((await call("phase2_download","sales")).status,403);
     const download=(await (await call("phase2_download","manager")).json()).url;

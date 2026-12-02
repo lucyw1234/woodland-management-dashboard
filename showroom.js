@@ -490,6 +490,23 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         }
         if (history.can_approve && payment.verification_status==="verified" && payment.receipt_status!=="issued") {
           row.append(button("Issue Receipt",()=>save("phase2_issue",payment.id,{},result=>"Issued "+result.number)));
+          if(history.can_send && order.customer_phone) {
+            row.append(button("Issue Receipt & Send via WhatsApp",()=>{
+              if(!confirm("Issue and send this receipt to "+order.customer_phone+"?"))return;
+              return run(async()=>{
+                const receipt=await call("phase2_issue",payment.id,{});
+                const recipient=order.customer_phone.trim().replace(/[\s().-]/g,"").replace(/^\+/,"").replace(/^0(?=[17]\d{8}$)/,"254");
+                try {
+                  const result=await call("phase2_send",receipt.id,{recipient});
+                  await openOrder(order.id);
+                  say("Issued "+receipt.number+" · WhatsApp "+result.state);
+                } catch(error) {
+                  await openOrder(order.id);
+                  say("Issued "+receipt.number+". "+errorText(error));
+                }
+              });
+            }));
+          }
         }
         if (payment.receipt_status==="issued") {
           row.append(node("p",payment.receipt_number+" · WhatsApp "+(payment.delivery_state||"not sent")));

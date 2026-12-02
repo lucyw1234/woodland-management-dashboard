@@ -38,7 +38,7 @@ try {
   await pay(manager,record(last,42000,"final"));
   assert.equal((await verify(last)).balance,0);
 
-  await db.exec("create temporary sequence test_receipt_number start with 1");
+  await db.exec(await readFile("supabase/tests/phase2_acceptance_numbering.sql","utf8"));
   for (const [ordinal,paymentId,previous,amount] of [[1,first,0,3000000],[2,second,3000000,2000000],[3,last,5000000,4200000]]) {
     const receipt=await prepare(owner,paymentId);
     const replay=await prepare(owner,paymentId);
@@ -47,9 +47,11 @@ try {
     assert.equal(receipt.snapshot.received,amount);
     assert.equal(receipt.snapshot.transport,400000);
     assert.equal(receipt.snapshot.subtotal,8800000);
-    // Number assignment uses only the sandbox sequence in this test.
-    const issued=await row("update woodland.receipts set status='issued', receipt_number='TEST-WDL-RCP-'||lpad(nextval('test_receipt_number')::text,6,'0') where id=$1 returning receipt_number",[receipt.id]);
-    assert.equal(issued.receipt_number,"TEST-WDL-RCP-"+String(ordinal).padStart(6,"0"));
+    const number="TEST-WDL-RCP-"+String(ordinal).padStart(6,"0");
+    const path=receipt.id+"/"+number+"/"+randomUUID()+".pdf";
+    await row("insert into storage.objects values('woodland-order-receipts',$1)",[path]);
+    const issued=await row("select woodland.finalize_test_receipt($1,$2,$3,$4) receipt_number",[owner,receipt.id,ordinal,path]);
+    assert.equal(issued.receipt_number,number);
     await assert.rejects(row("update woodland.receipts set phase2_snapshot='{}' where id=$1",[receipt.id]),/immutable/);
     assert.equal((await prepare(owner,paymentId)).number,issued.receipt_number);
   }
