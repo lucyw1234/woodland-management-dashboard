@@ -8,6 +8,7 @@ const config = {
   $ = (id) => document.getElementById(id);
 let current = null,
   staffRole = "",
+  showroomOrdersEnabled = false,
   editingProductId = null;
 async function api(action, data) {
   const {
@@ -130,6 +131,7 @@ async function refresh() {
     } = await sb.auth.getSession();
     if (!session || !$("recovery-panel").classList.contains("hide")) return;
     staffRole = data.role || "";
+    showroomOrdersEnabled = data.showroom_orders_enabled === true;
     $("pc").textContent = data.products ?? "—";
     $("hc").textContent = data.handoffs ?? "—";
     $("nav-count").textContent = data.handoffs ?? "";
@@ -1331,7 +1333,7 @@ function selectTab(tab) {
 
 for (const button of document.querySelectorAll("nav button"))
   button.onclick = () => selectTab(button.dataset.tab);
-const showroom = bindShowroom({ api, money, showLegacyOrders, isEnabled: () => ["owner", "manager"].includes(staffRole) });
+const showroom = bindShowroom({ api, money, showLegacyOrders, isEnabled: () => showroomOrdersEnabled });
 for (const id of ["all-attention", "open-conversations", "notifications"])
   $(id).onclick = () => selectTab("handoffs");
 $("nav-open").onclick = () =>

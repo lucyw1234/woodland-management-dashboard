@@ -1,4 +1,4 @@
-const types = {custom:"Custom / New Order",ready_made:"Ready-Made Purchase",repair:"Repair Request"};
+const types = {custom:"Custom / New Order",ready_made:"Ready-Made Order Draft",repair:"Repair Request"};
 const sources = {walk_in:"Walk-in",online:"Online",returning:"Returning Customer",referral:"Referral",other:"Other"};
 const transport = {free:"Free Delivery",client:"Client Pays Transport",shared:"Shared Transport, 50/50"};
 const statuses = {draft:"Draft",received:"Received","in production":"In Production",ready:"Ready",delivered:"Delivered",cancelled:"Cancelled"};
@@ -112,7 +112,7 @@ function lookup(parent,label,name,initial,search,format) {
 }
 
 export function bindShowroom({api: request,money,showLegacyOrders,isEnabled}) {
-  const unavailable = "Showroom Orders requires Owner or Manager access.";
+  const unavailable = "Showroom Orders is unavailable for this session.";
   const api = (action, data) => {
     if (!isEnabled()) return Promise.reject(new Error(unavailable));
     return request(action, data);

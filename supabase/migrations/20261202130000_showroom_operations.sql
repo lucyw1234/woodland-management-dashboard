@@ -190,4 +190,3 @@ end;
 $$;
 revoke all on function woodland.save_showroom_order(uuid,jsonb) from public, anon, authenticated;
 grant execute on function woodland.save_showroom_order(uuid,jsonb) to service_role;
-
