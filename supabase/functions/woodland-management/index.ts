@@ -6,7 +6,6 @@ const BASE=Deno.env.get("SUPABASE_URL")||"";
 const PUB=Deno.env.get("SUPABASE_PUBLISHABLE_KEY")||Deno.env.get("SUPABASE_ANON_KEY")||"";
 const CONNECTION=Deno.env.get("SUPABASE_DB_URL")||"";
 const leadConversionEnabled=Deno.env.get("WOODLAND_LEAD_CONVERSION_ENABLED")==="true";
-const phase2Enabled=phase2FinanceEnabled(BASE);
 const showroomOperationsEnabled=Deno.env.get("WOODLAND_SHOWROOM_OPERATIONS_ENABLED")!=="false";
 const operationalTrackingEnabled=Deno.env.get("WOODLAND_OPERATIONAL_TRACKING_ENABLED")==="true";
 const sql=CONNECTION?postgres(CONNECTION,{prepare:false,max:1,idle_timeout:10}):null;
@@ -75,6 +74,7 @@ Deno.serve(async(req)=>{
     }
     if(!staff.length)return reply({error:"Account not authorised for Woodland staff access"},403);
     const me=staff[0];
+    const phase2Enabled=await phase2FinanceEnabled(BASE,query);
     if(action?.startsWith("phase2_"))return await phase2(req,u,action,me,query,reply,BASE);
     if(action?.startsWith("showroom_")){
       if(!showroomOperationsEnabled)

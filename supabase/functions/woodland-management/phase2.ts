@@ -5,13 +5,21 @@ import { logoPng } from "./receipt-logo.ts";
 import type { Query, Reply, Staff } from "./showroom.ts";
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-// The controlled release permits finance only against a separately configured
-// acceptance project. Production requires a subsequent reviewed release.
-export function phase2FinanceEnabled(base: string): boolean {
-  const acceptanceProject=Deno.env.get("WOODLAND_PHASE2_ACCEPTANCE_PROJECT_URL");
-  return Boolean(base && acceptanceProject && base===acceptanceProject &&
-    new URL(base).hostname!=="xwhxvzlsawfktnezogng.supabase.co" &&
-    Deno.env.get("WOODLAND_PHASE2_FINANCE_ENABLED")==="true");
+const productionUrl="https://xwhxvzlsawfktnezogng.supabase.co";
+
+export function phase2FinanceMode(base: string): "off"|"test"|"production" {
+  if (!base || Deno.env.get("WOODLAND_PHASE2_FINANCE_ENABLED")!=="true") return "off";
+  if (base===productionUrl) {
+    return Deno.env.get("WOODLAND_PHASE2_PRODUCTION_APPROVED")==="true"?"production":"off";
+  }
+  return base===Deno.env.get("WOODLAND_PHASE2_ACCEPTANCE_PROJECT_URL")?"test":"off";
+}
+
+export async function phase2FinanceEnabled(base:string,query:Query):Promise<boolean> {
+  const mode=phase2FinanceMode(base);
+  if (mode!=="production") return mode==="test";
+  const [config]=await query("select issuance_enabled from woodland.dashboard_receipt_counter where singleton");
+  return config?.issuance_enabled===true;
 }
 
 export function recipientNumber(input: string): string {
@@ -44,7 +52,7 @@ export async function sendReceiptDocument(bytes: Uint8Array, number: string, rec
 
 export async function receiptDeliveryUpdate(req:Request,query:Query,reply:Reply,base:string) {
   if (Deno.env.get("WOODLAND_PHASE2_WHATSAPP_ENABLED")!=="true" ||
-      !phase2FinanceEnabled(base)) return reply({error:"Receipt delivery is disabled"},503);
+      !(await phase2FinanceEnabled(base,query))) return reply({error:"Receipt delivery is disabled"},503);
   if (req.method!=="POST") return reply({error:"Method not allowed"},405);
   const secret=Deno.env.get("WOODLAND_RECEIPT_WEBHOOK_SECRET");
   const supplied=req.headers.get("X-Woodland-Receipt-Secret")||"";
@@ -69,7 +77,8 @@ export async function receiptDeliveryUpdate(req:Request,query:Query,reply:Reply,
 }
 
 export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Query,reply:Reply,base:string) {
-  if (!phase2FinanceEnabled(base)) return reply({error:"Showroom finance is disabled"},503);
+  if (!(await phase2FinanceEnabled(base,query))) return reply({error:"Showroom finance is disabled"},503);
+  const isTest=phase2FinanceMode(base)==="test";
   if (!["owner","manager"].includes(me.role)) return reply({error:"Owner or Manager access required"},403);
   if (req.method==="GET" && action==="phase2_receipts") {
     const needle=(url.searchParams.get("q")||"").trim().slice(0,160);
@@ -121,18 +130,21 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
       return reply({ok:true});
     }
     if (action==="phase2_issue") {
-      const [config]=await query("select next_number::text from woodland.test_receipt_counter where singleton");
-      if (!config?.next_number) return reply({error:"TEST receipt numbering is unavailable"},503);
+      const [config]=await query(isTest
+        ? "select next_number::text from woodland.test_receipt_counter where singleton"
+        : "select next_number::text from woodland.dashboard_receipt_counter where singleton and issuance_enabled");
+      if (!config?.next_number) return reply({error:"Receipt numbering is unavailable"},503);
       const [{result:receipt}]=await query("select woodland.phase2_prepare_receipt($1,$2) result",[me.id,id]);
       if (receipt.status==="issued") return reply({number:receipt.number,id:receipt.id});
-      const number="TEST-WDL-RCP-"+config.next_number.padStart(6,"0");
-      const pdf=await renderPaymentReceipt({...receipt.snapshot,receiptNumber:number},logoPng,true);
+      const number=(isTest?"TEST-WDL-RCP-":"WDL-RCP-")+config.next_number.padStart(6,"0");
+      const pdf=await renderPaymentReceipt({...receipt.snapshot,receiptNumber:number},logoPng,isTest);
       const path=receipt.id+"/"+number+"/"+crypto.randomUUID()+".pdf";
       const bucket=storage();
       const {error}=await bucket.upload(path,pdf,{contentType:"application/pdf",upsert:false});
       if (error) return reply({error:"Private PDF upload failed. The verified payment is unchanged."},502);
       try {
-        const [issued]=await query("select woodland.finalize_test_receipt($1,$2,$3,$4) number",
+        const [issued]=await query(isTest?"select woodland.finalize_test_receipt($1,$2,$3,$4) number"
+          :"select woodland.finalize_dashboard_receipt($1,$2,$3,$4) number",
           [me.id,receipt.id,config.next_number,path]);
         if (issued.number!==number) await bucket.remove([path]);
         return reply({id:receipt.id,number:issued.number});
@@ -152,9 +164,11 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
         where r.id=$1 and r.status='issued' and r.document_provider='woodland-private' and r.phase2_snapshot is not null`,[id]);
       if (!receipt) return reply({error:"Issue the receipt before sending"},409);
       const recipient=recipientNumber(receipt.phone);
-      if (!receipt.receipt_number.startsWith("TEST-WDL-RCP-") ||
-          recipient!==Deno.env.get("WOODLAND_PHASE2_TEST_RECIPIENT"))
+      if (isTest && (!receipt.receipt_number.startsWith("TEST-WDL-RCP-") ||
+          recipient!==Deno.env.get("WOODLAND_PHASE2_TEST_RECIPIENT")))
         return reply({error:"Only the authorized TEST recipient is available in acceptance"},403);
+      if (!isTest && !/^WDL-RCP-[0-9]{6,}$/.test(receipt.receipt_number))
+        return reply({error:"Only official receipts can be sent in production"},403);
       if (data.recipient!==recipient || recipientNumber(receipt.phase2_snapshot.phone)!==recipient)
         return reply({error:"Confirm the saved recipient. A changed customer number requires review."},409);
       const [existingJob]=await query("select state from woodland.receipt_delivery_jobs where receipt_id=$1",[id]);

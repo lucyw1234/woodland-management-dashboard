@@ -1,4 +1,4 @@
-import { phase2, receiptDeliveryUpdate } from "../functions/woodland-management/phase2.ts";
+import { phase2, phase2FinanceEnabled, receiptDeliveryUpdate } from "../functions/woodland-management/phase2.ts";
 import type { Query } from "../functions/woodland-management/showroom.ts";
 
 Deno.test("private download, delivery acknowledgment, and safe resend", async () => {
@@ -147,5 +147,28 @@ Deno.test("dashboard generates a branded TEST PDF and fails closed on production
     equal((await (await invoke("phase2_download",sandbox)).json()).url.includes("token=synthetic"),true);
   } finally {
     globalThis.fetch=previousFetch;
+  }
+});
+
+
+Deno.test("production mode requires explicit approval and the database switch", async () => {
+  const production="https://xwhxvzlsawfktnezogng.supabase.co";
+  Deno.env.set("WOODLAND_PHASE2_FINANCE_ENABLED","true");
+  Deno.env.set("WOODLAND_PHASE2_ACCEPTANCE_PROJECT_URL",production);
+  Deno.env.delete("WOODLAND_PHASE2_PRODUCTION_APPROVED");
+  let calls=0;
+  let enabled=false;
+  const query:Query=async()=>{
+    calls++;
+    return [{issuance_enabled:enabled}];
+  };
+  try {
+    if(await phase2FinanceEnabled(production,query)||calls!==0)throw Error("Acceptance config activated production");
+    Deno.env.set("WOODLAND_PHASE2_PRODUCTION_APPROVED","true");
+    if(await phase2FinanceEnabled(production,query)||Number(calls)!==1)throw Error("Closed database switch was ignored");
+    enabled=true;
+    if(!(await phase2FinanceEnabled(production,query)))throw Error("Approved production switch was ignored");
+  } finally {
+    Deno.env.delete("WOODLAND_PHASE2_PRODUCTION_APPROVED");
   }
 });
