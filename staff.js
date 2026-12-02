@@ -1162,8 +1162,8 @@ async function showOperationsSection(id) {
       return;
     }
     if (config.special === "finance") {
-      const canSubmit = ["owner","manager","accounts"].includes(staffRole);
-      const canReview = ["owner","accounts"].includes(staffRole);
+      const canSubmit = !phase2FinanceEnabled && ["owner","manager","accounts"].includes(staffRole);
+      const canReview = !phase2FinanceEnabled && ["owner","accounts"].includes(staffRole);
       $("payment-form").classList.toggle("hide",!canSubmit);
       if(canSubmit)await loadPaymentOrderOptions();
       target.append(element("h3","Payment records ("+(data.payments||[]).length+" shown)"));
@@ -1355,6 +1355,7 @@ function selectTab(tab) {
   if (tab === "payments_receipts") {
     const enabled=phase2FinanceEnabled && ["owner","manager"].includes(staffRole);
     $("phase2-receipts").classList.toggle("hide",!enabled);
+    $("legacy-finance-instructions").classList.toggle("hide",phase2FinanceEnabled);
     if(enabled)void searchIssuedReceipts();
   }
   if (operationsViews[tab]) void showOperationsSection(tab);

@@ -729,8 +729,10 @@
             </section>
             <section class="panel tab hide" id="payments_receipts">
               <div class="ops-section-head"><h2>Payments &amp; Receipts</h2><span class="ops-section-label">Supabase payment ledger</span></div>
+              <div id="legacy-finance-instructions">
               <p class="muted">Record reported payments against confirmed orders. Only the owner or Accounts can verify payment evidence, reject entries and request a receipt draft. Balances include only verified payments.</p>
               <p class="alert ops-safety-note">Receipt generation, sending, refunds and Excel synchronization are not enabled here. Do not use real customer payment details for a test.</p>
+              </div>
               <form id="payment-form" class="ops-form hide">
                 <h3>Record a pending payment</h3>
                 <label for="payment-order">Confirmed order</label>
