@@ -50,11 +50,11 @@ export async function sendReceiptDocument(bytes: Uint8Array, number: string, rec
   } catch { return {state:"unknown",messageId:null}; }
 }
 
-export async function receiptDeliveryUpdate(req:Request,query:Query,reply:Reply,base:string) {
-  if (Deno.env.get("WOODLAND_PHASE2_WHATSAPP_ENABLED")!=="true" ||
-      !(await phase2FinanceEnabled(base,query))) return reply({error:"Receipt delivery is disabled"},503);
+export async function receiptDeliveryUpdate(req:Request,query:Query,reply:Reply,base:string,acceptance=false) {
+  if (!acceptance && (Deno.env.get("WOODLAND_PHASE2_WHATSAPP_ENABLED")!=="true" ||
+      !(await phase2FinanceEnabled(base,query)))) return reply({error:"Receipt delivery is disabled"},503);
   if (req.method!=="POST") return reply({error:"Method not allowed"},405);
-  const secret=Deno.env.get("WOODLAND_RECEIPT_WEBHOOK_SECRET");
+  const secret=Deno.env.get(acceptance?"WOODLAND_TEST_RECEIPT_WEBHOOK_SECRET":"WOODLAND_RECEIPT_WEBHOOK_SECRET");
   const supplied=req.headers.get("X-Woodland-Receipt-Secret")||"";
   const bytes=new TextEncoder();
   const expected=bytes.encode(secret||"");
@@ -76,9 +76,16 @@ export async function receiptDeliveryUpdate(req:Request,query:Query,reply:Reply,
   return reply({ok:true});
 }
 
-export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Query,reply:Reply,base:string) {
-  if (!(await phase2FinanceEnabled(base,query))) return reply({error:"Showroom finance is disabled"},503);
-  const isTest=phase2FinanceMode(base)==="test";
+type Acceptance = {recipient:string; orderId:string};
+
+export function acceptanceQuery(query:Query):Query {
+  return (sql,params)=>query(sql.replaceAll("woodland.","woodland_qa."),params);
+}
+
+export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Query,reply:Reply,base:string,acceptance?:Acceptance) {
+  if (!acceptance && !(await phase2FinanceEnabled(base,query))) return reply({error:"Showroom finance is disabled"},503);
+  const isTest=Boolean(acceptance) || phase2FinanceMode(base)==="test";
+  const canSend=acceptance?Boolean(Deno.env.get("WOODLAND_EVOLUTION_KEY") && Deno.env.get("WOODLAND_EVOLUTION_URL")):Deno.env.get("WOODLAND_PHASE2_WHATSAPP_ENABLED")==="true";
   if (!["owner","manager"].includes(me.role)) return reply({error:"Owner or Manager access required"},403);
   if (req.method==="GET" && action==="phase2_receipts") {
     const needle=(url.searchParams.get("q")||"").trim().slice(0,160);
@@ -94,7 +101,7 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
   const id=url.searchParams.get("id")||"";
   if (!uuid.test(id)) return reply({error:"Select a valid record"},400);
   const storage=()=>createClient(base,Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"",
-    {auth:{persistSession:false,autoRefreshToken:false}}).storage.from("woodland-order-receipts");
+    {auth:{persistSession:false,autoRefreshToken:false}}).storage.from(acceptance?"woodland-test-receipts":"woodland-order-receipts");
   if (req.method==="GET" && action==="phase2_history") {
     const rows=await query(`
       select p.id,p.amount_kes,p.paid_at,p.purpose,p.payment_method,p.request_reference,p.verification_status,
@@ -104,7 +111,7 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
       left join woodland.receipt_delivery_jobs j on j.receipt_id=r.id
       where p.order_id=$1 and p.recorded_by is not null order by p.paid_at,p.id`,[id]);
     return reply({payments:rows,can_approve:me.role==="owner",can_issue:true,can_resend:me.role==="owner",
-      can_send:Deno.env.get("WOODLAND_PHASE2_WHATSAPP_ENABLED")==="true"});
+      can_send:canSend});
   }
   if (req.method==="GET" && action==="phase2_download") {
     const [receipt]=await query(`select document_url from woodland.receipts
@@ -120,6 +127,8 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
   try { data=JSON.parse(encoded); } catch { return reply({error:"Invalid request"},400); }
   if (!data || typeof data!=="object" || Array.isArray(data)) return reply({error:"Invalid request"},400);
   try {
+    if (acceptance && ["phase2_payment","phase2_finalize_terms"].includes(action) && id!==acceptance.orderId)
+      return reply({error:"Only the fictional acceptance order is available"},404);
     if (action==="phase2_payment") {
       const [row]=await query("select woodland.phase2_payment($1,$2,$3::text::jsonb) result",[me.id,id,encoded]);
       return reply(row.result);
@@ -157,7 +166,7 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
     }
     if (action==="phase2_send") {
       if (data.resend===true && me.role!=="owner") return reply({error:"Owner authorization is required to resend"},403);
-      if (Deno.env.get("WOODLAND_PHASE2_WHATSAPP_ENABLED")!=="true") return reply({error:"Receipt WhatsApp delivery is disabled"},503);
+      if (!canSend) return reply({error:"Receipt WhatsApp delivery is disabled"},503);
       const [receipt]=await query(`select r.receipt_number,r.document_url,r.phase2_snapshot,c.phone
         from woodland.receipts r join woodland.orders o on o.id=r.order_id
         join woodland.customers c on c.id=o.customer_id
@@ -165,7 +174,7 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
       if (!receipt) return reply({error:"Issue the receipt before sending"},409);
       const recipient=recipientNumber(receipt.phone);
       if (isTest && (!receipt.receipt_number.startsWith("TEST-WDL-RCP-") ||
-          recipient!==Deno.env.get("WOODLAND_PHASE2_TEST_RECIPIENT")))
+          recipient!==(acceptance?.recipient??Deno.env.get("WOODLAND_PHASE2_TEST_RECIPIENT"))))
         return reply({error:"Only the authorized TEST recipient is available in acceptance"},403);
       if (!isTest && !/^WDL-RCP-[0-9]{6,}$/.test(receipt.receipt_number))
         return reply({error:"Only official receipts can be sent in production"},403);

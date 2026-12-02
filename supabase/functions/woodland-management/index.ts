@@ -1,4 +1,4 @@
-import { phase2, phase2FinanceEnabled, receiptDeliveryUpdate } from "./phase2.ts";
+import { acceptanceQuery, phase2, phase2FinanceEnabled, receiptDeliveryUpdate } from "./phase2.ts";
 import { showroom } from "./showroom.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 import postgres from "npm:postgres@3.4.7";
@@ -61,6 +61,11 @@ Deno.serve(async(req)=>{
     }
     if(!sql||!BASE||!PUB)return reply({error:"Dashboard backend unavailable"},503);
     if(action==="phase2_delivery_update")return await receiptDeliveryUpdate(req,query,reply,BASE);
+    if(action==="phase2_qa_delivery_update"){
+      const [scope]=await query("select 1 from woodland_qa.release_control where singleton and enabled and expires_at>clock_timestamp()");
+      if(!scope)return reply({error:"Acceptance is disabled"},503);
+      return await receiptDeliveryUpdate(req,acceptanceQuery(query),reply,BASE,true);
+    }
     const token=(req.headers.get("Authorization")||"").replace(/^Bearer /,"");
     if(!token)return reply({error:"Sign in required"},401);
     const sb=createClient(BASE,PUB,{auth:{persistSession:false,autoRefreshToken:false}});
@@ -74,6 +79,24 @@ Deno.serve(async(req)=>{
     }
     if(!staff.length)return reply({error:"Account not authorised for Woodland staff access"},403);
     const me=staff[0];
+    if(action?.startsWith("phase2_qa_")){
+      const [scope]=await query(`select c.recipient,c.order_id from woodland_qa.release_control c
+        join woodland_qa.staff_accounts a on a.id=$1
+        where c.singleton and c.enabled and c.expires_at>clock_timestamp()`,[me.id]);
+      if(!scope)return reply({error:"TEST acceptance access is disabled or unauthorized"},403);
+      if(action==="phase2_qa_order" && req.method==="GET"){
+        const [order]=await query(`select o.id,o.external_order_id,o.confirmed_at,o.status,o.updated_at::text as version,
+          c.phone as customer_phone,o.quoted_total_kes,o.transport_amount_kes,o.transport_agreement,
+          coalesce((select sum(amount_kes) from woodland_qa.order_payments where order_id=o.id and verification_status='verified'),0) as verified
+          from woodland_qa.orders o join woodland_qa.customers c on c.id=o.customer_id where o.id=$1`,[scope.order_id]);
+        if(!order)return reply({error:"TEST fixture unavailable"},404);
+        return reply({order});
+      }
+      const subAction=action.replace("phase2_qa_","phase2_");
+      if(!["phase2_history","phase2_payment","phase2_finalize_terms","phase2_issue","phase2_download","phase2_send"].includes(subAction))
+        return reply({error:"Unknown TEST acceptance action"},404);
+      return await phase2(req,u,subAction,me,acceptanceQuery(query),reply,BASE,{recipient:scope.recipient,orderId:scope.order_id});
+    }
     const phase2Enabled=await phase2FinanceEnabled(BASE,query);
     if(action?.startsWith("phase2_"))return await phase2(req,u,action,me,query,reply,BASE);
     if(action?.startsWith("showroom_")){

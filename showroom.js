@@ -436,18 +436,39 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       }
     }
   }
-  async function showFinance(order) {
+  async function openFinanceAcceptance() {
+    const serial=++openRequest;
+    if(!dialog.open) dialog.showModal();
+    byId("showroom-dialog-title").textContent="TEST ONLY - Phase 2 acceptance";
+    editor.replaceChildren();
+    say("Loading fictional order…");
+    try {
+      const {order}=await api("phase2_qa_order");
+      if(serial!==openRequest)return;
+      const transport=order.transport_agreement==="free"?0:Number(order.transport_amount_kes)/(order.transport_agreement==="shared"?2:1);
+      const total=Number(order.quoted_total_kes)+transport;
+      editor.append(node("p",order.external_order_id+" · Fictional ledger · "+order.status),
+        node("p","Total "+money(total)+" · Verified "+money(order.verified)+" · Balance "+money(total-Number(order.verified))));
+      say("");
+      await showFinance(order,true);
+    } catch(error) {
+      if(serial===openRequest)say(errorText(error));
+    }
+  }
+
+  async function showFinance(order,acceptance=false) {
     const section=node("section");
     section.append(node("h3","Payments and receipts"));
     editor.append(section);
-    const call=(action,id,data)=>api(action+"&"+new URLSearchParams({id}),data);
+    const call=(action,id,data)=>api((acceptance?action.replace("phase2_","phase2_qa_"):action)+"&"+new URLSearchParams({id}),data);
+    const reopen=()=>acceptance?openFinanceAcceptance():openOrder(order.id);
     const save=(action,id,data,message)=>run(async()=>{
       const result=await call(action,id,data);
-      await openOrder(order.id);
+      await reopen();
       say(typeof message==="function"?message(result):message);
     });
     try {
-      const history=await get("phase2_history",{id:order.id});
+      const history=await call("phase2_history",order.id);
       if (!section.isConnected) return;
       if (!order.confirmed_at && order.status==="draft" && history.can_approve) {
         section.append(button("Finalize agreed terms",()=>{
@@ -498,10 +519,10 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
                 const recipient=order.customer_phone.trim().replace(/[\s().-]/g,"").replace(/^\+/,"").replace(/^0(?=[17]\d{8}$)/,"254");
                 try {
                   const result=await call("phase2_send",receipt.id,{recipient});
-                  await openOrder(order.id);
+                  await reopen();
                   say("Issued "+receipt.number+" · WhatsApp "+result.state);
                 } catch(error) {
-                  await openOrder(order.id);
+                  await reopen();
                   say("Issued "+receipt.number+". "+errorText(error));
                 }
               });
@@ -512,7 +533,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
           row.append(node("p",payment.receipt_number+" · WhatsApp "+(payment.delivery_state||"not sent")));
           row.append(button("Download PDF",async()=>{
             try {
-              const {url}=await get("phase2_download",{id:payment.receipt_id});
+              const {url}=await call("phase2_download",payment.receipt_id);
               const link=node("a","Open receipt PDF");
               link.href=url;
               link.target="_blank";
@@ -549,6 +570,9 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     finally{busy=false;editor.inert=false;byId("showroom-close").disabled=false;}
   }
   byId("showroom-new").onclick=newOrder;
+  if(new URLSearchParams(location.search).get("phase2-test")==="1"){
+    byId("showroom-new").after(button("Open TEST acceptance order",openFinanceAcceptance));
+  }
   byId("showroom-close").onclick=()=>dialog.close();
   dialog.oncancel=event=>{if(busy)event.preventDefault();};
   dialog.onclose=()=>{++openRequest;};
