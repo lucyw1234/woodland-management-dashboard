@@ -39,6 +39,12 @@ try {
  await db.exec("begin;"+migration+"commit;");
  const counter=async()=> (await db.query("select next_number::int n,issuance_enabled enabled from woodland.dashboard_receipt_counter")).rows[0];
  assert.deepEqual(await counter(),{n:1,enabled:false});
+ // This counter exists only in the acceptance database.
+ await db.exec("create temporary sequence test_receipt_number start with 1");
+ const nextTest=async()=> (await db.query("select 'TEST-WDL-RCP-'||lpad(nextval('test_receipt_number')::text,6,'0') number")).rows[0].number;
+ assert.equal(await nextTest(),"TEST-WDL-RCP-000001");
+ assert.equal(await nextTest(),"TEST-WDL-RCP-000002");
+ assert.deepEqual(await counter(),{n:1,enabled:false});
  const payments=(await db.query("select id from woodland.order_payments order by verified_at")).rows;
  const receipts=[];
  for(const payment of payments){
