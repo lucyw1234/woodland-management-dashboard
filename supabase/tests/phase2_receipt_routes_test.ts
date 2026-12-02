@@ -18,8 +18,9 @@ Deno.test("private download, delivery acknowledgment, and safe resend", async ()
   const query:Query=async (sql,params=[])=>{
     if(sql.includes("select document_url"))return [{document_url:document}];
     if(sql.includes("select r.receipt_number"))return [{receipt_number:number,document_url:document,phone:recipient,phase2_snapshot:snapshot}];
+    if(sql.includes("select state from woodland.receipt_delivery_jobs"))return state?[{state}]:[];
     if(sql.includes("insert into woodland.receipt_delivery_jobs")){
-      if (state && state!=="failed" && !(state==="delivered" && params[3]===true))return [];
+      if (state && (!params[4] || (state!=="failed" && !(state==="delivered" && params[3]===true))))return [];
       state="sending";provider="";
       return [{receipt_id:id}];
     }
@@ -61,8 +62,9 @@ Deno.test("private download, delivery acknowledgment, and safe resend", async ()
     equal(download.includes("token=synthetic"),true);
     equal((await call("phase2_send","owner",{recipient:"254755555011"})).status,409);
     routeStatus=422;
-    equal((await (await call("phase2_send","owner",{recipient})).json()).state,"failed");
+    equal((await (await call("phase2_send","manager",{recipient})).json()).state,"failed");
     routeStatus=201;
+    equal((await call("phase2_send","manager",{recipient})).status,403);
     equal((await (await call("phase2_send","owner",{recipient})).json()).state,"accepted");
     equal((await call("phase2_send","owner",{recipient,resend:true})).status,409);
     equal((await event("wrong","DELIVERY_ACK")).status,401);
@@ -71,6 +73,7 @@ Deno.test("private download, delivery acknowledgment, and safe resend", async ()
     equal(state,"accepted");
     await event("synthetic-test-secret","DELIVERY_ACK");
     equal(state,"delivered");
+    equal((await call("phase2_send","manager",{recipient,resend:true})).status,403);
     routeStatus=503;
     equal((await (await call("phase2_send","owner",{recipient,resend:true})).json()).state,"unknown");
     equal((await call("phase2_send","owner",{recipient,resend:true})).status,409);
@@ -126,7 +129,7 @@ Deno.test("dashboard generates a branded TEST PDF and fails closed on production
   const invoke=(action:string,base:string)=>{
     const url=new URL("https://dashboard.test/?id="+id);
     const req=new Request(url,action==="phase2_issue"?{method:"POST",body:"{}"}:{});
-    return phase2(req,url,action,{id,role:"owner"},query,(payload,status=200)=>Response.json(payload,{status}),base);
+    return phase2(req,url,action,{id,role:"manager"},query,(payload,status=200)=>Response.json(payload,{status}),base);
   };
   try {
     equal((await invoke("phase2_issue",production)).status,503);

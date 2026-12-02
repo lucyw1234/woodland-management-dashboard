@@ -28,8 +28,8 @@ declare
   prior numeric;
   charge numeric;
 begin
-  if not exists(select 1 from woodland.staff_accounts where id=actor and active and role='owner') then
-    raise exception 'Owner receipt approval required' using errcode='42501';
+  if not exists(select 1 from woodland.staff_accounts where id=actor and active and role in ('owner','manager')) then
+    raise exception 'Owner or Manager receipt issuance required' using errcode='42501';
   end if;
   select * into payment from woodland.order_payments where id=payment_key;
   if not found then raise exception 'Payment not found'; end if;

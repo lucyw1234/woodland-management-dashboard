@@ -14,8 +14,8 @@ declare
   next_value bigint;
   test_number text;
 begin
-  if not exists(select 1 from woodland.staff_accounts where id=actor and active and role='owner') then
-    raise exception 'Owner receipt issuance required' using errcode='42501';
+  if not exists(select 1 from woodland.staff_accounts where id=actor and active and role in ('owner','manager')) then
+    raise exception 'Owner or Manager receipt issuance required' using errcode='42501';
   end if;
   select * into receipt from woodland.receipts where id=receipt_key for update;
   if receipt.status='issued' and receipt.receipt_number like 'TEST-WDL-RCP-%' then

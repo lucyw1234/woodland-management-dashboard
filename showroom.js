@@ -488,7 +488,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
               {operation:"verify",id:payment.id,reason,review_confirmed:true},"Payment verified.");
           }));
         }
-        if (history.can_approve && payment.verification_status==="verified" && payment.receipt_status!=="issued") {
+        if (history.can_issue && payment.verification_status==="verified" && payment.receipt_status!=="issued") {
           row.append(button("Issue Receipt",()=>save("phase2_issue",payment.id,{},result=>"Issued "+result.number)));
           if(history.can_send && order.customer_phone) {
             row.append(button("Issue Receipt & Send via WhatsApp",()=>{
@@ -520,7 +520,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
               row.append(link);
             } catch(error){say(errorText(error));}
           }));
-          if (history.can_approve && history.can_send && (!payment.delivery_state || ["failed","delivered"].includes(payment.delivery_state))) {
+          if (history.can_send && (!payment.delivery_state || (history.can_resend && ["failed","delivered"].includes(payment.delivery_state)))) {
             const resend=payment.delivery_state==="delivered";
             row.append(button(resend?"Resend Receipt":payment.delivery_state==="failed"?"Retry Delivery":"Send via WhatsApp",()=>{
               const phone=order.customer_phone;

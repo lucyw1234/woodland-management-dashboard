@@ -10,7 +10,7 @@ const row=async(sql,args)=>(await db.query(sql,args)).rows[0];
 try {
   await db.exec("create role anon; create role authenticated; create role service_role; create schema storage; create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]); create table storage.objects(bucket_id text,name text);");
   await db.exec(execFileSync("git",["show","01c336d:supabase/tests/ci/schema-baseline.sql"],{encoding:"utf8"}));
-  for (const file of ["20261202130000_showroom_operations.sql","20261202055912_phase2_payment_core.sql","20261202060301_official_receipt_numbering.sql","20261202061329_phase2_receipt_delivery.sql"]) {
+  for (const file of ["20261202130000_showroom_operations.sql","20261202055912_phase2_payment_core.sql","20261202060301_official_receipt_numbering.sql","20261202061329_phase2_receipt_delivery.sql","20261202065936_phase2_proposed_issuer_roles.sql"]) {
     await db.exec("begin;"+await readFile("supabase/migrations/"+file,"utf8")+"commit;");
   }
   const [owner,manager,order]=Array.from({length:3},randomUUID);
@@ -27,6 +27,9 @@ try {
   const prepare=async(actor,id)=>(await row("select woodland.phase2_prepare_receipt($1,$2) result",[actor,id])).result;
   const verify=id=>pay(owner,{operation:"verify",id,review_confirmed:true,reason:"Fictional bank reconciliation"});
   const first=randomUUID(), second=randomUUID(), last=randomUUID();
+  const accounts=randomUUID();
+  await row("insert into woodland.staff_accounts(id,email,display_name,role,active) values($1,'accounts@example.invalid','QA Accounts','accounts',true)",[accounts]);
+  await assert.rejects(pay(accounts,record(first,30000,"deposit")),/Owner or Manager/);
   await assert.rejects(pay(manager,record(first,30000,"deposit")),/Finalize/);
   await assert.rejects(row("select woodland.phase2_finalize_terms($1,$2,$3)",[manager,order,created.version]),/Owner/);
   await row("select woodland.phase2_finalize_terms($1,$2,$3)",[owner,order,created.version]);
@@ -35,12 +38,14 @@ try {
   assert.equal((await verify(first)).balance,62000);
   await pay(manager,record(second,20000,"instalment"));
   assert.equal((await verify(second)).balance,42000);
-  await pay(manager,record(last,42000,"final"));
+  await pay(owner,record(last,42000,"final"));
   assert.equal((await verify(last)).balance,0);
+  await assert.rejects(prepare(accounts,last),/Owner or Manager/);
 
   await db.exec(await readFile("supabase/tests/phase2_acceptance_numbering.sql","utf8"));
   for (const [ordinal,paymentId,previous,amount] of [[1,first,0,3000000],[2,second,3000000,2000000],[3,last,5000000,4200000]]) {
-    const receipt=await prepare(owner,paymentId);
+    const issuer=ordinal===1?manager:owner;
+    const receipt=await prepare(issuer,paymentId);
     const replay=await prepare(owner,paymentId);
     assert.equal(replay.id,receipt.id);
     assert.equal(receipt.snapshot.previousPayments,previous);
@@ -50,7 +55,7 @@ try {
     const number="TEST-WDL-RCP-"+String(ordinal).padStart(6,"0");
     const path=receipt.id+"/"+number+"/"+randomUUID()+".pdf";
     await row("insert into storage.objects values('woodland-order-receipts',$1)",[path]);
-    const issued=await row("select woodland.finalize_test_receipt($1,$2,$3,$4) receipt_number",[owner,receipt.id,ordinal,path]);
+    const issued=await row("select woodland.finalize_test_receipt($1,$2,$3,$4) receipt_number",[issuer,receipt.id,ordinal,path]);
     assert.equal(issued.receipt_number,number);
     await assert.rejects(row("update woodland.receipts set phase2_snapshot='{}' where id=$1",[receipt.id]),/immutable/);
     assert.equal((await prepare(owner,paymentId)).number,issued.receipt_number);

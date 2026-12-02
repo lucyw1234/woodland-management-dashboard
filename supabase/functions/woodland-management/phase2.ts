@@ -94,7 +94,7 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
       from woodland.order_payments p left join woodland.receipts r on r.payment_id=p.id and r.phase2_snapshot is not null
       left join woodland.receipt_delivery_jobs j on j.receipt_id=r.id
       where p.order_id=$1 and p.recorded_by is not null order by p.paid_at,p.id`,[id]);
-    return reply({payments:rows,can_approve:me.role==="owner",
+    return reply({payments:rows,can_approve:me.role==="owner",can_issue:true,can_resend:me.role==="owner",
       can_send:Deno.env.get("WOODLAND_PHASE2_WHATSAPP_ENABLED")==="true"});
   }
   if (req.method==="GET" && action==="phase2_download") {
@@ -115,8 +115,8 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
       const [row]=await query("select woodland.phase2_payment($1,$2,$3::text::jsonb) result",[me.id,id,encoded]);
       return reply(row.result);
     }
-    if (me.role!=="owner") return reply({error:"Owner approval is required"},403);
     if (action==="phase2_finalize_terms") {
+      if (me.role!=="owner") return reply({error:"Owner approval is required"},403);
       await query("select woodland.phase2_finalize_terms($1,$2,$3)",[me.id,id,String(data.version||"")]);
       return reply({ok:true});
     }
@@ -144,6 +144,7 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
       }
     }
     if (action==="phase2_send") {
+      if (data.resend===true && me.role!=="owner") return reply({error:"Owner authorization is required to resend"},403);
       if (Deno.env.get("WOODLAND_PHASE2_WHATSAPP_ENABLED")!=="true") return reply({error:"Receipt WhatsApp delivery is disabled"},503);
       const [receipt]=await query(`select r.receipt_number,r.document_url,r.phase2_snapshot,c.phone
         from woodland.receipts r join woodland.orders o on o.id=r.order_id
@@ -156,14 +157,16 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
         return reply({error:"Only the authorized TEST recipient is available in acceptance"},403);
       if (data.recipient!==recipient || recipientNumber(receipt.phase2_snapshot.phone)!==recipient)
         return reply({error:"Confirm the saved recipient. A changed customer number requires review."},409);
+      const [existingJob]=await query("select state from woodland.receipt_delivery_jobs where receipt_id=$1",[id]);
+      if (existingJob && me.role!=="owner") return reply({error:"Owner authorization is required to retry or resend"},403);
       const {data:file,error}=await storage().download(receipt.document_url);
       if (error || !file) return reply({error:"Receipt PDF unavailable"},502);
       const attempt=crypto.randomUUID();
       const [job]=await query(`insert into woodland.receipt_delivery_jobs(receipt_id,recipient,state,attempt_id,attempts)
         values($1,$2,'sending',$3,1)
         on conflict(receipt_id) do update set state='sending',attempt_id=$3,provider_message_id=null,attempts=receipt_delivery_jobs.attempts+1,updated_at=now()
-        where (receipt_delivery_jobs.state='failed' or ($4::boolean and receipt_delivery_jobs.state='delivered'))
-          and receipt_delivery_jobs.recipient=$2 returning receipt_id`,[id,recipient,attempt,data.resend===true]);
+        where $5::boolean and (receipt_delivery_jobs.state='failed' or ($4::boolean and receipt_delivery_jobs.state='delivered'))
+          and receipt_delivery_jobs.recipient=$2 returning receipt_id`,[id,recipient,attempt,data.resend===true,me.role==="owner"]);
       if (!job) return reply({error:"A send is already accepted, delivered or unresolved. Reconcile it before resending."},409);
       await query(`insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id,details)
         select 'order',order_id,'phase2_receipt_send_requested',$2,jsonb_build_object('receipt_id',$1::uuid,'attempt_id',$3::uuid)
