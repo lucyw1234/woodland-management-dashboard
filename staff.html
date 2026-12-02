@@ -749,6 +749,15 @@
                 <textarea id="payment-notes" maxlength="1000" rows="2"></textarea>
                 <button class="primary" type="submit">Submit as pending</button>
               </form>
+              <section id="phase2-receipts" class="hide">
+                <h3>Issued showroom receipts</h3>
+                <form id="phase2-receipt-search">
+                  <label for="phase2-receipt-query">Receipt number, customer or order</label>
+                  <input type="search" id="phase2-receipt-query" maxlength="160">
+                  <button type="submit">Search receipts</button>
+                </form>
+                <div id="phase2-receipt-results" aria-live="polite"></div>
+              </section>
               <div class="ops-results" id="payments_receipts-list" aria-live="polite"><p class="muted">Select this section to load records.</p></div>
             </section>
             <section class="panel tab hide" id="production">

@@ -1,3 +1,4 @@
+import { phase2, receiptDeliveryUpdate } from "./phase2.ts";
 import { showroom } from "./showroom.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 import postgres from "npm:postgres@3.4.7";
@@ -5,6 +6,7 @@ const BASE=Deno.env.get("SUPABASE_URL")||"";
 const PUB=Deno.env.get("SUPABASE_PUBLISHABLE_KEY")||Deno.env.get("SUPABASE_ANON_KEY")||"";
 const CONNECTION=Deno.env.get("SUPABASE_DB_URL")||"";
 const leadConversionEnabled=Deno.env.get("WOODLAND_LEAD_CONVERSION_ENABLED")==="true";
+const phase2FinanceEnabled=Deno.env.get("WOODLAND_PHASE2_FINANCE_ENABLED")==="true";
 const showroomOperationsEnabled=Deno.env.get("WOODLAND_SHOWROOM_OPERATIONS_ENABLED")!=="false";
 const operationalTrackingEnabled=Deno.env.get("WOODLAND_OPERATIONAL_TRACKING_ENABLED")==="true";
 const sql=CONNECTION?postgres(CONNECTION,{prepare:false,max:1,idle_timeout:10}):null;
@@ -59,6 +61,7 @@ Deno.serve(async(req)=>{
       return Response.redirect("https://woodland-management-dashboard.vercel.app/",302);
     }
     if(!sql||!BASE||!PUB)return reply({error:"Dashboard backend unavailable"},503);
+    if(action==="phase2_delivery_update")return await receiptDeliveryUpdate(req,query,reply);
     const token=(req.headers.get("Authorization")||"").replace(/^Bearer /,"");
     if(!token)return reply({error:"Sign in required"},401);
     const sb=createClient(BASE,PUB,{auth:{persistSession:false,autoRefreshToken:false}});
@@ -72,6 +75,7 @@ Deno.serve(async(req)=>{
     }
     if(!staff.length)return reply({error:"Account not authorised for Woodland staff access"},403);
     const me=staff[0];
+    if(action?.startsWith("phase2_"))return await phase2(req,u,action,me,query,reply,BASE);
     if(action?.startsWith("showroom_")){
       if(!showroomOperationsEnabled)
         return reply({error:"Showroom Orders is temporarily unavailable"},503);
@@ -79,7 +83,7 @@ Deno.serve(async(req)=>{
     }
     if(req.method==="GET"&&action==="overview"){
       const x=await query("select (select count(*) from woodland.products)::int products,(select count(*) from woodland.leads)::int leads,(select count(*) from woodland.handoff_requests where request_status in ('pending','acknowledged'))::int handoffs");
-      return reply({...x[0],role:me.role,showroom_orders_enabled:showroomOperationsEnabled && ["owner","manager"].includes(me.role)});
+      return reply({...x[0],role:me.role,phase2_finance_enabled:phase2FinanceEnabled,showroom_orders_enabled:showroomOperationsEnabled && ["owner","manager"].includes(me.role)});
     }
     if(req.method==="GET"&&action==="handoffs"){
       const rows=await query("select h.id handoff_id,c.id conversation_id,l.customer_name,c.whatsapp_jid,c.control_state,h.reason,h.assigned_to,h.created_at from woodland.handoff_requests h join woodland.conversations c on c.id=h.conversation_id join woodland.leads l on l.id=c.lead_id where h.request_status in ('pending','acknowledged') order by h.created_at desc limit 60");
@@ -148,8 +152,8 @@ Deno.serve(async(req)=>{
     }
     if(req.method==="GET"&&action==="payments_receipts"){
       if(!["owner","manager","accounts"].includes(me.role))return reply({error:"Financial records require an authorized finance or manager role"},403);
-      const payments=await query("select p.id,p.order_id,o.external_order_id,p.external_payment_reference,p.payment_method,p.amount_kes,p.payment_date,p.verification_status,p.verified_at,p.notes,p.created_at from woodland.order_payments p left join woodland.orders o on o.id=p.order_id order by p.created_at desc limit 100");
-      const receipts=await query("select r.id,r.order_id,o.external_order_id,r.receipt_number,r.status,r.document_url,r.document_provider,r.generated_at,r.created_at from woodland.receipts r left join woodland.orders o on o.id=r.order_id order by r.created_at desc limit 100");
+      const payments=await query("select p.id,p.order_id,o.external_order_id,p.external_payment_reference,p.payment_method,p.amount_kes,p.payment_date,p.verification_status,p.verified_at,p.notes,p.created_at from woodland.order_payments p left join woodland.orders o on o.id=p.order_id"+(phase2FinanceEnabled?" where p.recorded_by is null":"")+" order by p.created_at desc limit 100");
+      const receipts=await query("select r.id,r.order_id,o.external_order_id,r.receipt_number,r.status,r.document_url,r.document_provider,r.generated_at,r.created_at from woodland.receipts r left join woodland.orders o on o.id=r.order_id"+(phase2FinanceEnabled?" where r.phase2_snapshot is null":"")+" order by r.created_at desc limit 100");
       return reply({payments,receipts,scope:"supabase_live",historical_migrated:false,mode:"read_only"});
     }
     if(req.method==="GET"&&action==="production"){
@@ -345,14 +349,14 @@ Deno.serve(async(req)=>{
           if(b.review_confirmed!==true)return reply({error:"Confirm that the payment evidence was checked"},400);
           const reason=typeof b.reason==="string"?b.reason.trim():"";
           if(reason.length<5||reason.length>500)return reply({error:"Record the verification evidence or rejection reason (5-500 characters)"},400);
-          const rows=await query("with changed as (update woodland.order_payments set verification_status=$2,verified_by=case when $2='verified' then $3::uuid else null end,verified_at=case when $2='verified' then now() else null end,notes=left(concat_ws(E'\\n',notes,'Review: '||$4),1000) where id=$1::uuid and verification_status='pending' returning id,order_id,verification_status),audit as (insert into woodland.payment_action_audit(payment_id,order_id,action,staff_id,reason) select id,order_id,$2,$3::uuid,$4 from changed returning id) select changed.id,changed.verification_status from changed join audit on true",[b.payment_id,decision,me.id,reason]);
+          const rows=await query("with changed as (update woodland.order_payments set verification_status=$2,verified_by=case when $2='verified' then $3::uuid else null end,verified_at=case when $2='verified' then now() else null end,notes=left(concat_ws(E'\\n',notes,'Review: '||$4),1000) where id=$1::uuid and verification_status='pending'"+(phase2FinanceEnabled?" and recorded_by is null":"")+" returning id,order_id,verification_status),audit as (insert into woodland.payment_action_audit(payment_id,order_id,action,staff_id,reason) select id,order_id,$2,$3::uuid,$4 from changed returning id) select changed.id,changed.verification_status from changed join audit on true",[b.payment_id,decision,me.id,reason]);
           if(!rows.length)return reply({error:"Payment is not pending or was already reviewed. Refresh the list."},409);
           return reply({ok:true,...rows[0],external_sync:"disabled",receipt_issued:false});
         }
         if(action==="request_receipt"){
           if(!uuid(b.payment_id))return reply({error:"Invalid payment"},400);
           if(!["owner","accounts"].includes(me.role))return reply({error:"Only owner or Accounts can request a receipt"},403);
-          const rows=await query("with inserted as (insert into woodland.receipts(order_id,payment_id,receipt_request_key,status) select order_id,id,'payment:'||id::text,'draft' from woodland.order_payments where id=$1::uuid and verification_status='verified' on conflict(receipt_request_key) do nothing returning id,order_id,payment_id,status),audit as (insert into woodland.payment_action_audit(payment_id,order_id,action,staff_id) select payment_id,order_id,'receipt_requested',$2::uuid from inserted returning id) select inserted.id,inserted.status from inserted join audit on true",[b.payment_id,me.id]);
+          const rows=await query("with inserted as (insert into woodland.receipts(order_id,payment_id,receipt_request_key,status) select order_id,id,'payment:'||id::text,'draft' from woodland.order_payments where id=$1::uuid and verification_status='verified'"+(phase2FinanceEnabled?" and recorded_by is null":"")+" on conflict(receipt_request_key) do nothing returning id,order_id,payment_id,status),audit as (insert into woodland.payment_action_audit(payment_id,order_id,action,staff_id) select payment_id,order_id,'receipt_requested',$2::uuid from inserted returning id) select inserted.id,inserted.status from inserted join audit on true",[b.payment_id,me.id]);
           if(!rows.length)return reply({error:"Receipt already requested or payment is not verified."},409);
           return reply({ok:true,...rows[0],document_generated:false,customer_notified:false});
         }

@@ -111,7 +111,7 @@ function lookup(parent,label,name,initial,search,format) {
   return {select,shell};
 }
 
-export function bindShowroom({api: request,money,showLegacyOrders,isEnabled}) {
+export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,financeEnabled=()=>false}) {
   const unavailable = "Showroom Orders is unavailable for this session.";
   const api = (action, data) => {
     if (!isEnabled()) return Promise.reject(new Error(unavailable));
@@ -425,6 +425,8 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled}) {
       });
     };
 
+    if(order.id && financeEnabled()) void showFinance(order);
+
     if(order.id){
       const payments=group(form,"Verified payments");
       payments.append(node("p","Verified "+money(order.verified_payments_kes,"—")+" · Balance "+money(order.balance_kes,"—")));
@@ -434,6 +436,91 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled}) {
       }
     }
   }
+  async function showFinance(order) {
+    const section=node("section");
+    section.append(node("h3","Payments and receipts"));
+    editor.append(section);
+    const call=(action,id,data)=>api(action+"&"+new URLSearchParams({id}),data);
+    const save=(action,id,data,message)=>run(async()=>{
+      const result=await call(action,id,data);
+      await openOrder(order.id);
+      say(typeof message==="function"?message(result):message);
+    });
+    try {
+      const history=await get("phase2_history",{id:order.id});
+      if (!section.isConnected) return;
+      if (!order.confirmed_at && order.status==="draft" && history.can_approve) {
+        section.append(button("Finalize agreed terms",()=>{
+          if(confirm("Finalize the saved price and transport terms for "+order.external_order_id+"?"))
+            return save("phase2_finalize_terms",order.id,{version:order.version},"Agreed terms finalized.");
+        }));
+      }
+      if (order.confirmed_at && !["draft","cancelled"].includes(order.status.toLowerCase())) {
+        const form=node("form");
+        form.hidden=true;
+        section.append(button("Record Payment",()=>{form.hidden=!form.hidden;}),form);
+        const groupFields=group(form,"Record Payment");
+        const amount=field(groupFields,"Amount received (KES)","amount",null,{type:"number",min:0.01,step:0.01,required:true});
+        field(groupFields,"Payment date and time (Nairobi)","paid_at",null,{type:"datetime-local",required:true});
+        field(groupFields,"Purpose","purpose",null,{choices:{deposit:"Deposit",instalment:"Lipa Mdogo instalment",partial:"Partial payment",final:"Final balance",transport:"Transport",full:"Full payment"},required:true});
+        const method=field(groupFields,"Method","method",null,{choices:{mpesa:"M-Pesa",cash:"Cash",bank_transfer:"Bank transfer",other:"Other approved method"},required:true});
+        const reference=field(groupFields,"Transaction reference","reference",null,{maxLength:120});
+        method.onchange=()=>{reference.required=method.value!=="cash";};
+        field(groupFields,"Notes","notes",null,{textarea:true,maxLength:1000});
+        const submit=node("button","Save pending payment");
+        submit.type="submit";
+        form.append(submit);
+        let requestId=crypto.randomUUID();
+        form.onsubmit=event=>{
+          event.preventDefault();
+          if (!amount.reportValidity()) return;
+          const data=Object.fromEntries(new FormData(form));
+          return save("phase2_payment",order.id,{...data,paid_at:data.paid_at+"+03:00",operation:"record",id:requestId},"Payment recorded as pending.");
+        };
+      }
+      for (const payment of history.payments) {
+        const row=node("div");
+        row.append(node("p",[money(payment.amount_kes),payment.purpose,payment.payment_method,payment.verification_status].filter(Boolean).join(" · ")));
+        if (history.can_approve && payment.verification_status==="pending") {
+          row.append(button("Verify payment",()=>{
+            const reason=prompt("Record how you confirmed the funds were received.");
+            if (reason && confirm("Verify that Woodland received this payment?")) return save("phase2_payment",order.id,
+              {operation:"verify",id:payment.id,reason,review_confirmed:true},"Payment verified.");
+          }));
+        }
+        if (history.can_approve && payment.verification_status==="verified" && payment.receipt_status!=="issued") {
+          row.append(button("Issue Receipt",()=>save("phase2_issue",payment.id,{},result=>"Issued "+result.number)));
+        }
+        if (payment.receipt_status==="issued") {
+          row.append(node("p",payment.receipt_number+" · WhatsApp "+(payment.delivery_state||"not sent")));
+          row.append(button("Download PDF",async()=>{
+            try {
+              const {url}=await get("phase2_download",{id:payment.receipt_id});
+              const link=node("a","Open receipt PDF");
+              link.href=url;
+              link.target="_blank";
+              link.rel="noopener";
+              row.append(link);
+            } catch(error){say(errorText(error));}
+          }));
+          if (history.can_approve && history.can_send && (!payment.delivery_state || ["failed","delivered"].includes(payment.delivery_state))) {
+            const resend=payment.delivery_state==="delivered";
+            row.append(button(resend?"Resend Receipt":payment.delivery_state==="failed"?"Retry Delivery":"Send via WhatsApp",()=>{
+              const phone=order.customer_phone;
+              if (!phone || !confirm("Send this receipt to the saved number "+phone+"?")) return;
+              const recipient=phone.trim().replace(/[\s().-]/g,"").replace(/^\+/,"").replace(/^0(?=[17]\d{8}$)/,"254");
+              return save("phase2_send",payment.receipt_id,{recipient,resend},result=>"WhatsApp status: "+result.state);
+            }));
+          }
+        }
+        section.append(row);
+      }
+      if(!history.payments.length) section.append(node("p","No Phase 2 payments recorded."));
+    } catch(error) {
+      if (section.isConnected) section.append(node("p",errorText(error)));
+    }
+  }
+
   async function run(operation) {
     if(busy)return;
     busy=true;

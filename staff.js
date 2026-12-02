@@ -9,6 +9,7 @@ const config = {
 let current = null,
   staffRole = "",
   showroomOrdersEnabled = false,
+  phase2FinanceEnabled = false,
   editingProductId = null;
 async function api(action, data) {
   const {
@@ -132,6 +133,7 @@ async function refresh() {
     if (!session || !$("recovery-panel").classList.contains("hide")) return;
     staffRole = data.role || "";
     showroomOrdersEnabled = data.showroom_orders_enabled === true;
+    phase2FinanceEnabled = data.phase2_finance_enabled === true;
     $("pc").textContent = data.products ?? "—";
     $("hc").textContent = data.handoffs ?? "—";
     $("nav-count").textContent = data.handoffs ?? "";
@@ -1315,6 +1317,30 @@ async function showLegacyOrders() {
   await showOrders();
 }
 
+let receiptSearchVersion=0;
+async function searchIssuedReceipts() {
+  const version=++receiptSearchVersion;
+  const target=$("phase2-receipt-results");
+  target.replaceChildren(element("p","Loading receipts…"));
+  try {
+    const {receipts}=await api("phase2_receipts&"+new URLSearchParams({q:$("phase2-receipt-query").value}));
+    if(version!==receiptSearchVersion)return;
+    target.replaceChildren();
+    if(!receipts.length)target.append(element("p","No matching showroom receipts."));
+    for(const receipt of receipts){
+      const card=element("article",null,"item");
+      card.append(element("h4",receipt.receipt_number),details([
+        ["Customer",receipt.customer],["Order",receipt.external_order_id],["Amount",money(receipt.amount_kes)],
+        ["Issued",displayDate(receipt.generated_at)],["WhatsApp",receipt.delivery_state||"Not sent"]
+      ]));
+      target.append(card);
+    }
+  } catch(error) {
+    if(version===receiptSearchVersion)target.replaceChildren(element("p",error.message));
+  }
+}
+$("phase2-receipt-search").onsubmit=event=>{event.preventDefault();void searchIssuedReceipts();};
+
 function selectTab(tab) {
   for (const button of document.querySelectorAll("nav button")) {
     const active = button.dataset.tab === tab;
@@ -1326,6 +1352,11 @@ function selectTab(tab) {
     panel.classList.toggle("hide", panel.id !== tab);
   $("status").textContent = "";
   if (tab === "orders") void showroom.refresh();
+  if (tab === "payments_receipts") {
+    const enabled=phase2FinanceEnabled && ["owner","manager"].includes(staffRole);
+    $("phase2-receipts").classList.toggle("hide",!enabled);
+    if(enabled)void searchIssuedReceipts();
+  }
   if (operationsViews[tab]) void showOperationsSection(tab);
   if ($("sidebar").classList.contains("is-open")) setDrawer(false);
   window.scrollTo(0, 0);
@@ -1333,7 +1364,7 @@ function selectTab(tab) {
 
 for (const button of document.querySelectorAll("nav button"))
   button.onclick = () => selectTab(button.dataset.tab);
-const showroom = bindShowroom({ api, money, showLegacyOrders, isEnabled: () => showroomOrdersEnabled });
+const showroom = bindShowroom({ api, money, showLegacyOrders, isEnabled: () => showroomOrdersEnabled, financeEnabled: () => phase2FinanceEnabled });
 for (const id of ["all-attention", "open-conversations", "notifications"])
   $(id).onclick = () => selectTab("handoffs");
 $("nav-open").onclick = () =>

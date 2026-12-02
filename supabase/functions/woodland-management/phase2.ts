@@ -1,0 +1,178 @@
+import { timingSafeEqual } from "node:crypto";
+import { createClient } from "npm:@supabase/supabase-js@2.57.0";
+import { renderPaymentReceipt } from "./payment-receipt-pdf.ts";
+import { logoPng } from "./receipt-logo.ts";
+import type { Query, Reply, Staff } from "./showroom.ts";
+
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+export function recipientNumber(input: string): string {
+  const text=input.trim().replace(/[\s().-]/g,"");
+  const digits=text.replace(/^\+/,"").replace(/^0(?=[17]\d{8}$)/,"254");
+  if (!/^[1-9]\d{7,14}$/.test(digits)) throw Error("The saved customer phone number is invalid");
+  return digits;
+}
+
+export async function sendReceiptDocument(bytes: Uint8Array, number: string, recipient: string, caption: string) {
+  const base=Deno.env.get("WOODLAND_EVOLUTION_URL");
+  const secret=Deno.env.get("WOODLAND_EVOLUTION_KEY");
+  if (!base || !secret || new URL(base).protocol!=="https:") return {state:"failed",messageId:null};
+  const media=btoa(Array.from(bytes,byte=>String.fromCharCode(byte)).join(""));
+  try {
+    const response=await fetch(new URL("/message/sendMedia/Woodland",base),{
+      method:"POST",redirect:"error",signal:AbortSignal.timeout(15000),
+      headers:{"Content-Type":"application/json",apikey:secret},
+      body:JSON.stringify({number:recipient,mediatype:"document",mimetype:"application/pdf",media,
+        fileName:"Woodland-Receipt-"+number+".pdf",caption}),
+    });
+    if ([400,401,403,404,413,422].includes(response.status)) return {state:"failed",messageId:null};
+    if (!response.ok) return {state:"unknown",messageId:null};
+    const result=await response.json();
+    const messageId=result?.key?.id;
+    if (typeof messageId!=="string" || !messageId) return {state:"unknown",messageId:null};
+    return {state:"accepted",messageId};
+  } catch { return {state:"unknown",messageId:null}; }
+}
+
+export async function receiptDeliveryUpdate(req:Request,query:Query,reply:Reply) {
+  if (Deno.env.get("WOODLAND_PHASE2_WHATSAPP_ENABLED")!=="true" ||
+      Deno.env.get("WOODLAND_PHASE2_FINANCE_ENABLED")!=="true") return reply({error:"Receipt delivery is disabled"},503);
+  if (req.method!=="POST") return reply({error:"Method not allowed"},405);
+  const secret=Deno.env.get("WOODLAND_RECEIPT_WEBHOOK_SECRET");
+  const supplied=req.headers.get("X-Woodland-Receipt-Secret")||"";
+  const bytes=new TextEncoder();
+  const expected=bytes.encode(secret||"");
+  const actual=bytes.encode(supplied);
+  if (!secret || expected.length!==actual.length || !timingSafeEqual(expected,actual))
+    return reply({error:"Receipt webhook authentication required"},401);
+  const raw=await req.text();
+  if (raw.length>16000) return reply({error:"Receipt event is too large"},413);
+  let event;
+  try { event=JSON.parse(raw); } catch { return reply({error:"Invalid receipt event"},400); }
+  const data=event?.data;
+  if (event?.instance!=="Woodland" || event?.event!=="messages.update" ||
+      data?.fromMe!==true || !["DELIVERY_ACK","READ","PLAYED","DELIVERED"].includes(data.status))
+    return reply({ok:true});
+  if (!/^[a-z0-9]{8,120}$/i.test(data.keyId||"") || !/^[1-9][0-9]{7,14}@s\.whatsapp\.net$/.test(data.remoteJid||""))
+    return reply({ok:true});
+  await query(`update woodland.receipt_delivery_jobs set state='delivered',updated_at=clock_timestamp()
+    where provider_message_id=$1 and recipient=$2 and state='accepted'`,[data.keyId,data.remoteJid.split("@")[0]]);
+  return reply({ok:true});
+}
+
+export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Query,reply:Reply,base:string) {
+  if (Deno.env.get("WOODLAND_PHASE2_FINANCE_ENABLED")!=="true") return reply({error:"Showroom finance is disabled"},503);
+  if (!["owner","manager"].includes(me.role)) return reply({error:"Owner or Manager access required"},403);
+  if (req.method==="GET" && action==="phase2_receipts") {
+    const needle=(url.searchParams.get("q")||"").trim().slice(0,160);
+    const receipts=await query(`select r.id,r.receipt_number,r.generated_at,p.amount_kes,o.external_order_id,
+      r.phase2_snapshot->>'customer' as customer,j.state as delivery_state
+      from woodland.receipts r join woodland.order_payments p on p.id=r.payment_id
+      join woodland.orders o on o.id=r.order_id left join woodland.receipt_delivery_jobs j on j.receipt_id=r.id
+      where r.phase2_snapshot is not null and r.status='issued'
+        and strpos(lower(concat_ws(' ',r.receipt_number,o.external_order_id,r.phase2_snapshot->>'customer')),lower($1))>0
+      order by r.generated_at desc,r.id limit 50`,[needle]);
+    return reply({receipts});
+  }
+  const id=url.searchParams.get("id")||"";
+  if (!uuid.test(id)) return reply({error:"Select a valid record"},400);
+  const storage=()=>createClient(base,Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"",
+    {auth:{persistSession:false,autoRefreshToken:false}}).storage.from("woodland-order-receipts");
+  if (req.method==="GET" && action==="phase2_history") {
+    const rows=await query(`
+      select p.id,p.amount_kes,p.paid_at,p.purpose,p.payment_method,p.request_reference,p.verification_status,
+        r.id as receipt_id,r.receipt_number,r.status as receipt_status,
+        case when j.state='sending' and j.updated_at<now()-interval '2 minutes' then 'unknown' else j.state end as delivery_state
+      from woodland.order_payments p left join woodland.receipts r on r.payment_id=p.id and r.phase2_snapshot is not null
+      left join woodland.receipt_delivery_jobs j on j.receipt_id=r.id
+      where p.order_id=$1 and p.recorded_by is not null order by p.paid_at,p.id`,[id]);
+    return reply({payments:rows,can_approve:me.role==="owner",
+      can_send:Deno.env.get("WOODLAND_PHASE2_WHATSAPP_ENABLED")==="true"});
+  }
+  if (req.method==="GET" && action==="phase2_download") {
+    const [receipt]=await query(`select document_url from woodland.receipts
+      where id=$1 and status='issued' and document_provider='woodland-private' and phase2_snapshot is not null`,[id]);
+    if (!receipt) return reply({error:"Receipt PDF unavailable"},404);
+    const {data,error}=await storage().createSignedUrl(receipt.document_url,90,{download:true});
+    return error?reply({error:"Receipt PDF unavailable"},502):reply({url:data.signedUrl});
+  }
+  if (req.method!=="POST") return reply({error:"Method not allowed"},405);
+  const encoded=await req.text();
+  if (encoded.length>10000) return reply({error:"Request is too large"},413);
+  let data;
+  try { data=JSON.parse(encoded); } catch { return reply({error:"Invalid request"},400); }
+  if (!data || typeof data!=="object" || Array.isArray(data)) return reply({error:"Invalid request"},400);
+  try {
+    if (action==="phase2_payment") {
+      const [row]=await query("select woodland.phase2_payment($1,$2,$3::text::jsonb) result",[me.id,id,encoded]);
+      return reply(row.result);
+    }
+    if (me.role!=="owner") return reply({error:"Owner approval is required"},403);
+    if (action==="phase2_finalize_terms") {
+      await query("select woodland.phase2_finalize_terms($1,$2,$3)",[me.id,id,String(data.version||"")]);
+      return reply({ok:true});
+    }
+    if (action==="phase2_issue") {
+      const [config]=await query("select next_number::text,issuance_enabled from woodland.dashboard_receipt_counter where singleton");
+      if (!config?.issuance_enabled) return reply({error:"Official issuance is disabled"},503);
+      const [{result:receipt}]=await query("select woodland.phase2_prepare_receipt($1,$2) result",[me.id,id]);
+      if (receipt.status==="issued") return reply({number:receipt.number,id:receipt.id});
+      const number="WDL-RCP-"+config.next_number.padStart(6,"0");
+      const pdf=await renderPaymentReceipt({...receipt.snapshot,receiptNumber:number},logoPng);
+      const path=receipt.id+"/"+number+"/"+crypto.randomUUID()+".pdf";
+      const bucket=storage();
+      const {error}=await bucket.upload(path,pdf,{contentType:"application/pdf",upsert:false});
+      if (error) return reply({error:"Private PDF upload failed. The verified payment is unchanged."},502);
+      try {
+        const [issued]=await query("select woodland.finalize_dashboard_receipt($1,$2,$3,$4) number",
+          [me.id,receipt.id,config.next_number,path]);
+        if (issued.number!==number) await bucket.remove([path]);
+        return reply({id:receipt.id,number:issued.number});
+      } catch (error) {
+        // A connection failure at commit is ambiguous. Preserve the private object
+        // unless PostgreSQL explicitly confirms that the proposal was stale.
+        if ((error as {code?:string}).code==="40001") await bucket.remove([path]);
+        throw error;
+      }
+    }
+    if (action==="phase2_send") {
+      if (Deno.env.get("WOODLAND_PHASE2_WHATSAPP_ENABLED")!=="true") return reply({error:"Receipt WhatsApp delivery is disabled"},503);
+      const [receipt]=await query(`select r.receipt_number,r.document_url,r.phase2_snapshot,c.phone
+        from woodland.receipts r join woodland.orders o on o.id=r.order_id
+        join woodland.customers c on c.id=o.customer_id
+        where r.id=$1 and r.status='issued' and r.document_provider='woodland-private' and r.phase2_snapshot is not null`,[id]);
+      if (!receipt) return reply({error:"Issue the receipt before sending"},409);
+      const recipient=recipientNumber(receipt.phone);
+      if (data.recipient!==recipient || recipientNumber(receipt.phase2_snapshot.phone)!==recipient)
+        return reply({error:"Confirm the saved recipient. A changed customer number requires review."},409);
+      const {data:file,error}=await storage().download(receipt.document_url);
+      if (error || !file) return reply({error:"Receipt PDF unavailable"},502);
+      const attempt=crypto.randomUUID();
+      const [job]=await query(`insert into woodland.receipt_delivery_jobs(receipt_id,recipient,state,attempt_id,attempts)
+        values($1,$2,'sending',$3,1)
+        on conflict(receipt_id) do update set state='sending',attempt_id=$3,provider_message_id=null,attempts=receipt_delivery_jobs.attempts+1,updated_at=now()
+        where (receipt_delivery_jobs.state='failed' or ($4::boolean and receipt_delivery_jobs.state='delivered'))
+          and receipt_delivery_jobs.recipient=$2 returning receipt_id`,[id,recipient,attempt,data.resend===true]);
+      if (!job) return reply({error:"A send is already accepted, delivered or unresolved. Reconcile it before resending."},409);
+      await query(`insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id,details)
+        select 'order',order_id,'phase2_receipt_send_requested',$2,jsonb_build_object('receipt_id',$1::uuid,'attempt_id',$3::uuid)
+        from woodland.receipts where id=$1`,[id,me.id,attempt]);
+      const snapshot=receipt.phase2_snapshot;
+      const format=(minor:number)=>new Intl.NumberFormat("en-KE",{minimumFractionDigits:2,maximumFractionDigits:2}).format(minor/100);
+      const outstanding=snapshot.subtotal-snapshot.discount+snapshot.transport-snapshot.previousPayments-snapshot.received;
+      const result=await sendReceiptDocument(new Uint8Array(await file.arrayBuffer()),receipt.receipt_number,recipient,
+        "Hello "+snapshot.customer+", thank you for your payment of KES "+format(snapshot.received)+
+        " to Woodland Furnitures & Interiors. Your receipt is attached. Remaining balance at issuance: KES "+format(outstanding)+".");
+      await query(`update woodland.receipt_delivery_jobs set state=$3,provider_message_id=$4,updated_at=now()
+        where receipt_id=$1 and attempt_id=$2 and state='sending'`,[id,attempt,result.state,result.messageId]);
+      return reply(result);
+    }
+    return reply({error:"Unknown finance action"},404);
+  } catch(error) {
+    const failure=error as {code?:string,message?:string};
+    if (failure.code==="42501") return reply({error:"Owner approval is required"},403);
+    if (failure.code==="40001") return reply({error:"The receipt number was taken by another request. Generate again."},409);
+    if (failure.code==="P0001") return reply({error:failure.message},409);
+    if (["22P02","22007","22008","23505"].includes(failure.code||"")) return reply({error:"Check the submitted payment or receipt details"},400);
+    throw error;
+  }
+}
