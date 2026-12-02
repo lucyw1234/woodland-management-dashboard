@@ -1,0 +1,38 @@
+import {execFileSync} from "node:child_process";
+import {createRequire} from "node:module";
+const nodeModules=process.env.WOODLAND_TEST_NODE_MODULES;
+if(!nodeModules)throw Error("Set WOODLAND_TEST_NODE_MODULES to the directory containing @electric-sql/pglite");
+const {PGlite}=createRequire(import.meta.url)(nodeModules+"/@electric-sql/pglite");
+import assert from "node:assert/strict";
+import {randomUUID} from "node:crypto";
+import {readFile} from "node:fs/promises";
+const db=new PGlite();
+try {
+ await db.exec("create role anon; create role authenticated; create role service_role; create schema storage; create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);");
+ await db.exec(execFileSync("git",["show","01c336d:supabase/tests/ci/schema-baseline.sql"],{encoding:"utf8"}));
+ for(const file of ["20261202130000_showroom_operations.sql","20261202055912_phase2_payment_core.sql"]) await db.exec(await readFile("supabase/migrations/"+file,"utf8"));
+ const [owner,manager,order,customer]=Array.from({length:4},randomUUID);
+ for(const [id,role] of [[owner,"owner"],[manager,"manager"]])await db.query("insert into woodland.staff_accounts(id,email,display_name,role,active) values ($1,$2,$3,$3,true)",[id,role+"@example.invalid",role]);
+ await db.query("insert into woodland.customers(id,full_name) values($1,'Synthetic')",[customer]);
+ await db.query("insert into woodland.orders(id,status,customer_id,external_order_id,sales_type,platform_source,served_by,showroom_product,quoted_total_kes,payment_arrangement,confirmed_at,transport_agreement,transport_amount_kes) values ($1,'confirmed',$2,'TEST-PHASE2','custom','walk_in',$3,'Synthetic sofa',88000,'installments',now(),'client',4000)",[order,customer,manager]);
+ const call=async (actor,request)=>(await db.query("select woodland.phase2_payment($1,$2,$3) result",[actor,order,JSON.stringify(request)])).rows[0].result;
+ let record={operation:"record",id:randomUUID(),amount:"30000",method:"mpesa",purpose:"deposit",paid_at:"2026-11-28T09:00:00Z",reference:"SYNTHETIC-ONE"};
+ assert.equal((await call(manager,record)).balance,92000);
+ assert.equal((await call(manager,record)).status,"pending");
+ await assert.rejects(call(manager,{...record,id:randomUUID(),reference:"synthetic-one"}),/already recorded/);
+ await assert.rejects(call(manager,{id:record.id,operation:"verify",review_confirmed:true,reason:"Synthetic bank reconciliation"}),/Owner verification/);
+ await assert.rejects(call(owner,{id:record.id,operation:"verify"}),/verification evidence/);
+ assert.equal((await call(owner,{id:record.id,operation:"verify",review_confirmed:true,reason:"Synthetic bank reconciliation"})).balance,62000);
+ record={...record,id:randomUUID(),purpose:"instalment",reference:"SYNTHETIC-TWO",amount:"20000"};
+ await call(manager,record);
+ assert.equal((await call(owner,{id:record.id,operation:"verify",review_confirmed:true,reason:"Synthetic bank reconciliation"})).balance,42000);
+ await assert.rejects(call(manager,{...record,id:randomUUID(),reference:"SYNTHETIC-EXCESS",amount:"42000.01"}),/exceeds/);
+ record={...record,id:randomUUID(),purpose:"final",reference:"SYNTHETIC-FINAL",amount:"42000"};
+ await call(manager,record);
+ assert.equal((await call(owner,{id:record.id,operation:"verify",review_confirmed:true,reason:"Synthetic bank reconciliation"})).balance,0);
+ const [row]=(await db.query("select count(*)::int n from woodland.payment_action_audit")).rows;
+ assert.equal(row.n,6);
+ assert.equal((await db.query("select count(*)::int n from woodland.business_events")).rows[0].n,0);
+ assert.equal((await db.query("select has_function_privilege('authenticated','woodland.phase2_payment(uuid,uuid,jsonb)','execute') can")).rows[0].can,false);
+ console.log("PASS pending deposit, Owner verification, Manager rejection, normalized reference, replay, instalment, overpayment rejection, final zero balance, audit, no business events");
+} finally {await db.close();}
