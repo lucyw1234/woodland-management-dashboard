@@ -1,7 +1,7 @@
 import { renderPaymentReceipt } from "../functions/woodland-management/payment-receipt-pdf.ts";
 import { PDFDocument } from "npm:pdf-lib@1.17.1";
 const logo=await Deno.readFile(Deno.args[0]);
-const data={receiptNumber:"RCPT-SAMPLE-0001",issuedAt:"2026-12-02T08:30:00Z",customer:"Jane Sample",phone:"+1 202 555 0142",orderNumber:"WDL-SAMPLE-0001",furniture:"Three-seater sofa and matching ottoman",subtotal:9000000,discount:200000,transport:400000,previousPayments:2000000,received:3000000,method:"M-Pesa",reference:"SAMPLE-MPESA-01",purpose:"Lipa Mdogo instalment",staff:"Amina Example"};
+const data={receiptNumber:"TEST-WDL-RCP-000001",issuedAt:"2026-12-02T08:30:00Z",customer:"Jane Sample",phone:"+1 202 555 0142",orderNumber:"WDL-SAMPLE-0001",furniture:"Three-seater sofa and matching ottoman",subtotal:9000000,discount:200000,transport:400000,previousPayments:2000000,received:3000000,method:"M-Pesa",reference:"SAMPLE-MPESA-01",purpose:"Lipa Mdogo instalment",staff:"Amina Example"};
 const pdf=await renderPaymentReceipt(data,logo,true);
 const parsed=await PDFDocument.load(pdf);
 if(parsed.getPageCount()!==1)throw Error("Expected one A4 page");

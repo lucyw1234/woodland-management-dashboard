@@ -9,6 +9,7 @@ import {readFile} from "node:fs/promises";
 const db=new PGlite();
 try {
  await db.exec("create role anon; create role authenticated; create role service_role; create schema storage; create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);");
+ await db.exec("create table storage.objects(bucket_id text,name text); insert into storage.buckets values('woodland-order-receipts','woodland-order-receipts',false,5242880,array['application/pdf']);");
  await db.exec(execFileSync("git",["show","01c336d:supabase/tests/ci/schema-baseline.sql"],{encoding:"utf8"}));
  for(const file of ["20261202130000_showroom_operations.sql","20261202055912_phase2_payment_core.sql"]) await db.exec(await readFile("supabase/migrations/"+file,"utf8"));
  const [owner,manager,order,customer]=Array.from({length:4},randomUUID);
@@ -34,5 +35,43 @@ try {
  assert.equal(row.n,6);
  assert.equal((await db.query("select count(*)::int n from woodland.business_events")).rows[0].n,0);
  assert.equal((await db.query("select has_function_privilege('authenticated','woodland.phase2_payment(uuid,uuid,jsonb)','execute') can")).rows[0].can,false);
+ const migration=await readFile("supabase/migrations/20261202060301_official_receipt_numbering.sql","utf8");
+ await db.exec("begin;"+migration+"commit;");
+ const counter=async()=> (await db.query("select next_number::int n,issuance_enabled enabled from woodland.dashboard_receipt_counter")).rows[0];
+ assert.deepEqual(await counter(),{n:1,enabled:false});
+ const payments=(await db.query("select id from woodland.order_payments order by verified_at")).rows;
+ const receipts=[];
+ for(const payment of payments){
+   const id=randomUUID();
+   await db.query("insert into woodland.receipts(id,order_id,payment_id,receipt_request_key,status,approved_by,approved_at) values($1,$2,$3,$4,'approved',$5,now())",[id,order,payment.id,"payment:"+payment.id,owner]);
+   receipts.push(id);
+ }
+ const pdf=(id,n)=>id+"/WDL-RCP-"+String(n).padStart(6,"0")+"/"+randomUUID()+".pdf";
+ const first=pdf(receipts[0],1);
+ const stale=pdf(receipts[1],1);
+ const second=pdf(receipts[1],2);
+ const third=pdf(receipts[2],3);
+ for(const path of [first,stale,second,third])await db.query("insert into storage.objects values('woodland-order-receipts',$1)",[path]);
+ const issue=async(actor,id,n,path)=>(await db.query("select woodland.finalize_dashboard_receipt($1,$2,$3,$4) number",[actor,id,n,path])).rows[0].number;
+ await assert.rejects(issue(owner,receipts[0],1,first),/disabled/);
+ await assert.rejects(issue(manager,receipts[0],1,first),/Owner/);
+ await db.exec("update woodland.dashboard_receipt_counter set issuance_enabled=true");
+ await assert.rejects(issue(owner,receipts[0],1,pdf(receipts[0],1)),/private receipt storage/);
+ await db.exec("begin");
+ assert.equal(await issue(owner,receipts[0],1,first),"WDL-RCP-000001");
+ await db.exec("rollback");
+ assert.equal((await counter()).n,1);
+ const competing=await Promise.allSettled([issue(owner,receipts[0],1,first),issue(owner,receipts[1],1,stale)]);
+ assert.equal(competing[0].value,"WDL-RCP-000001");
+ assert.equal(competing[1].reason.code,"40001");
+ assert.equal(await issue(owner,receipts[1],2,second),"WDL-RCP-000002");
+ assert.equal(await issue(owner,receipts[0],1,first),"WDL-RCP-000001");
+ await db.query("update woodland.receipts set status='cancelled' where id=$1",[receipts[0]]);
+ await assert.rejects(db.query("delete from woodland.receipts where id=$1",[receipts[0]]),/cannot be deleted/);
+ await assert.rejects(db.query("update woodland.receipts set receipt_number=null where id=$1",[receipts[0]]),/cannot be changed/);
+ assert.equal(await issue(owner,receipts[2],3,third),"WDL-RCP-000003");
+ assert.equal((await counter()).n,4);
+ assert.equal((await db.query("select has_function_privilege('authenticated','woodland.finalize_dashboard_receipt(uuid,uuid,bigint,text)','execute') can")).rows[0].can,false);
+ console.log("PASS official numbering: disabled at 1, missing PDF and rollback consume no number, competing proposals cannot duplicate, resend stable, void preserves number");
  console.log("PASS pending deposit, Owner verification, Manager rejection, normalized reference, replay, instalment, overpayment rejection, final zero balance, audit, no business events");
 } finally {await db.close();}
