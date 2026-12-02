@@ -79,3 +79,70 @@ Deno.test("private download, delivery acknowledgment, and safe resend", async ()
     globalThis.fetch=old;
   }
 });
+Deno.test("dashboard generates a branded TEST PDF and fails closed on production", async () => {
+  Deno.env.set("WOODLAND_PHASE2_FINANCE_ENABLED","true");
+  Deno.env.set("WOODLAND_PHASE2_WHATSAPP_ENABLED","true");
+  const production="https://xwhxvzlsawfktnezogng.supabase.co";
+  const sandbox="https://acceptance.test";
+  Deno.env.set("WOODLAND_PHASE2_ACCEPTANCE_PROJECT_URL",production);
+  Deno.env.set("SUPABASE_SERVICE_ROLE_KEY","synthetic");
+  const id="01d789d2-a94e-4b59-ab2e-419f4de94a0c";
+  const receiptId="df428879-ba2d-4343-971b-e92160c9ae5a";
+  const number="TEST-WDL-RCP-000001";
+  const snapshot={
+    issuedAt:"2026-12-02T09:00:00Z",customer:"Fictional QA",phone:"+12025550142",orderNumber:"QA-1",furniture:"QA sofa",
+    subtotal:9000000,discount:200000,transport:400000,previousPayments:2000000,received:3000000,
+    method:"M-Pesa",reference:"SAMPLE-1",purpose:"Deposit",staff:"QA Owner",
+  };
+  let publishedPath="";
+  let attempts=0;
+  let failUpload=true;
+  let finalized=false;
+  let bytes:Uint8Array|undefined;
+  const query:Query=async (sql,params=[])=>{
+    if(sql.includes("test_receipt_counter"))return [{next_number:"1"}];
+    if(sql.includes("phase2_prepare_receipt"))return [{result:{id:receiptId,status:finalized?"issued":"generating",number:finalized?number:null,snapshot}}];
+    if(sql.includes("finalize_test_receipt")){
+      if(!publishedPath.includes(receiptId+"/"+number+"/")||params[3]!==publishedPath)throw Error("PDF path does not match proposal");
+      finalized=true;
+      return [{number}];
+    }
+    if(sql.includes("select document_url"))return [{document_url:publishedPath}];
+    throw Error("Unexpected SQL: "+sql.slice(0,50));
+  };
+  const previousFetch=globalThis.fetch;
+  const equal=(actual:unknown,expected:unknown)=>{if(actual!==expected)throw Error("Expected "+expected+" but got "+actual);};
+  globalThis.fetch=async(input,init)=>{
+    const url=new URL(String(input));
+    equal(url.origin,sandbox);
+    if(url.pathname.includes("/object/sign/"))return Response.json({signedURL:"/object/sign/woodland-order-receipts/"+publishedPath+"?token=synthetic"});
+    equal(init?.method,"POST");
+    attempts++;
+    if(failUpload)return Response.json({message:"Simulated private storage outage"},{status:503});
+    publishedPath=url.pathname.split("/woodland-order-receipts/")[1];
+    bytes=init?.body as Uint8Array;
+    return Response.json({Key:"woodland-order-receipts/"+publishedPath});
+  };
+  const invoke=(action:string,base:string)=>{
+    const url=new URL("https://dashboard.test/?id="+id);
+    const req=new Request(url,action==="phase2_issue"?{method:"POST",body:"{}"}:{});
+    return phase2(req,url,action,{id,role:"owner"},query,(payload,status=200)=>Response.json(payload,{status}),base);
+  };
+  try {
+    equal((await invoke("phase2_issue",production)).status,503);
+    Deno.env.set("WOODLAND_PHASE2_ACCEPTANCE_PROJECT_URL",sandbox);
+    equal((await invoke("phase2_issue",sandbox)).status,502);
+    equal(finalized,false);
+    failUpload=false;
+    equal((await (await invoke("phase2_issue",sandbox)).json()).number,number);
+    const {PDFDocument}=await import("npm:pdf-lib@1.17.1");
+    const pdf=await PDFDocument.load(bytes!);
+    equal(pdf.getTitle(),"Woodland Payment Receipt "+number);
+    equal(pdf.getPageCount(),1);
+    equal((await (await invoke("phase2_issue",sandbox)).json()).number,number);
+    equal(attempts,2);
+    equal((await (await invoke("phase2_download",sandbox)).json()).url.includes("token=synthetic"),true);
+  } finally {
+    globalThis.fetch=previousFetch;
+  }
+});
