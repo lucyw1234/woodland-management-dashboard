@@ -21,6 +21,8 @@ const confirmedTerms = "(o.confirmed_at is not null and o.quoted_total_kes is no
 const payable = "o.quoted_total_kes+coalesce(t.customer_transport_kes,0)";
 const orderList = `
   select o.id,o.external_order_id,o.status,o.sales_type,o.created_at,o.delivery_date,
+    o.operational_status,o.frame_work_status,o.fabrication_status,o.payment_arrangement,o.instalment_period,o.next_instalment_date,
+    o.transport_agreement,o.scheduled_delivery_time,o.customer_specifications->>'colour' as colour,o.customer_specifications->>'frame' as frame,
     c.full_name as customer_name,c.phone as customer_phone,coalesce(o.showroom_product,p.name) as product_name,
     coalesce(ss.display_name,s.display_name) as served_by_name,o.quoted_total_kes,t.customer_transport_kes,
     b.verified_payments_kes,payment.pending_payments_kes,${confirmedTerms},
@@ -28,7 +30,9 @@ const orderList = `
     o.fabric_code,o.fabric_source,o.fabric_quantity,f.display_name as fabric_assignee_name,
     o.updated_at::text as version,
     (select id from woodland.order_attachments a where a.order_id=o.id and a.kind='fabric'
-      order by created_at desc,id limit 1) as fabric_photo
+      order by created_at desc,id limit 1) as fabric_photo,
+    (select array_agg(id order by created_at,id) from woodland.order_attachments a where a.order_id=o.id and a.kind='inspiration') as inspiration_photos,
+    (select coalesce(sum(amount_kes),0) from woodland.order_payments where order_id=o.id and purpose='deposit' and verification_status='verified') as verified_deposit_kes
   from woodland.orders o ${orderAmounts}
   left join woodland.customers c on c.id=o.customer_id
   left join woodland.products p on p.id=o.product_id
@@ -54,8 +58,12 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
           and ($2='' or o.sales_type=$2)
           and case $3
             when 'fabric' then o.fabric_required and not o.fabric_bought and lower(o.status) not in ('cancelled','delivered')
-            when 'production' then lower(o.status) in ('in production','in_production')
-            when 'ready' then lower(o.status)='ready'
+            when 'frames' then o.frame_work_status in ('pending','in_progress') and lower(o.status) not in ('cancelled','delivered')
+            when 'production' then (o.operational_status='production' or (o.operational_status is null and lower(o.status) in ('in production','in_production'))) and lower(o.status) not in ('cancelled','delivered')
+            when 'fabrication' then o.fabrication_status='in_progress' and lower(o.status) not in ('cancelled','delivered')
+            when 'ready' then (o.operational_status='ready' or (o.operational_status is null and lower(o.status)='ready')) and lower(o.status) not in ('cancelled','delivered')
+            when 'installments' then o.payment_arrangement='installments' and lower(o.status)<>'cancelled'
+            when 'delivered' then lower(o.status)='delivered'
             else true end
           and ($4='' or case when o.status='confirmed' then 'received' else lower(o.status) end=$4)
         order by o.created_at desc,o.id limit 26 offset $5`,

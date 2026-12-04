@@ -937,3 +937,6 @@ label {
 
 .showroom-actions input[type=file][hidden] { display:none; }
 .showroom-table .showroom-financial-summary { margin:0; }
+
+.showroom-tabs { flex-wrap:nowrap; overflow-x:auto; padding-bottom:.35rem; }
+.showroom-tabs button { flex:0 0 auto; white-space:nowrap; min-height:44px; }
