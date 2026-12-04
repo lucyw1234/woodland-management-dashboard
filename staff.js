@@ -11,11 +11,45 @@ let current = null,
   showroomOrdersEnabled = false,
   phase2FinanceEnabled = false,
   editingProductId = null;
+let sessionRefresh;
+let authEpoch=0;
+function showSignIn(message) {
+  authEpoch++;
+  current=null;
+  staffRole="";
+  showroomOrdersEnabled=false;
+  phase2FinanceEnabled=false;
+  editingProductId=null;
+  $("showroom-dialog").close();
+  $("app").classList.add("hide");
+  $("login").classList.remove("hide");
+  $("authmsg").textContent=message;
+}
+
+async function requestSession(rejectedToken) {
+  const {data,error}=await sb.auth.getSession();
+  if(error && (error.status===0 || error.status===429 || error.status>=500 || error.name==="AuthRetryableFetchError")) {
+    throw Error("Could not check your session. Check your connection and retry.");
+  }
+  let session=data.session;
+  if(rejectedToken && session?.access_token===rejectedToken){
+    const epoch=authEpoch;
+    sessionRefresh ??= sb.auth.refreshSession().finally(()=>{sessionRefresh=undefined;});
+    const refreshed=await sessionRefresh;
+    if(refreshed.error && (refreshed.error.status===0 || refreshed.error.status===429 ||
+      refreshed.error.status>=500 || refreshed.error.name==="AuthRetryableFetchError")) {
+      throw Error("Could not refresh your session. Check your connection and retry.");
+    }
+    session=epoch===authEpoch ? refreshed.data.session : null;
+  }
+  if(session) return session;
+  const message="Your session ended. Sign in again to continue.";
+  if($("recovery-panel").classList.contains("hide")) showSignIn(message);
+  throw Error(message);
+}
+
 async function api(action, data) {
-  const {
-    data: { session },
-  } = await sb.auth.getSession();
-  if (!session) throw Error("Sign in first");
+  const session=await requestSession();
   const u = new URL("/api/woodland", location.origin);
   const chunks = action.split("&");
   u.searchParams.set("action", chunks[0]);
@@ -23,37 +57,38 @@ async function api(action, data) {
     u.searchParams.set(key, value);
   }
   const multipart = data instanceof FormData;
-  const r = await fetch(u, {
+  const send = (token) => fetch(u, {
     method: data ? "POST" : "GET",
     headers: {
-      Authorization: "Bearer " + session.access_token,
+      Authorization: "Bearer " + token,
       ...(multipart ? {} : { "Content-Type": "application/json" }),
     },
     body: multipart ? data : data ? JSON.stringify(data) : undefined,
   });
+  let r=await send(session.access_token);
+  // The management API checks credentials before dispatching reads or writes.
+  if(r.status===401) {
+    const renewed=await requestSession(session.access_token);
+    if(renewed.user.id!==session.user.id) throw Error("The signed-in account changed. Retry your request.");
+    r=await send(renewed.access_token);
+    if(r.status===401 && $("recovery-panel").classList.contains("hide")) {
+      const latest=(await sb.auth.getSession()).data.session;
+      if(!latest || latest.access_token===renewed.access_token) {
+        showSignIn("The dashboard could not verify this session. Sign in again with your verified staff account.");
+      }
+    }
+  }
   const j = await r.json();
   if (!r.ok) throw Error(j.error || "Request failed");
   return j;
 }
 async function uploadPhoto(productId, file) {
-  const {
-    data: { session },
-  } = await sb.auth.getSession();
-  if (!session) throw Error("Sign in required");
   const form = new FormData();
   form.append("product_id", productId);
   form.append("photo", file);
-  const u = new URL("/api/woodland", location.origin);
-  u.searchParams.set("action", "upload_photo");
-  const r = await fetch(u, {
-    method: "POST",
-    headers: { Authorization: "Bearer " + session.access_token },
-    body: form,
-  });
-  const j = await r.json();
-  if (!r.ok) throw Error(j.error || "Photo upload failed");
-  return j;
+  return api("upload_photo",form);
 }
+
 const stateLabels = {
   active: "Active",
   ai_active: "Active",
@@ -126,11 +161,12 @@ async function loadSection(render, listId, message) {
 
 async function refresh() {
   try {
+    const epoch=authEpoch;
     const data = await api("overview");
     const {
       data: { session },
     } = await sb.auth.getSession();
-    if (!session || !$("recovery-panel").classList.contains("hide")) return;
+    if (epoch!==authEpoch || !session || !$("recovery-panel").classList.contains("hide")) return;
     staffRole = data.role || "";
     showroomOrdersEnabled = data.showroom_orders_enabled === true;
     phase2FinanceEnabled = data.phase2_finance_enabled === true;
@@ -148,6 +184,7 @@ async function refresh() {
     $("staff-email").textContent = session.user?.email || "";
     $("login").classList.add("hide");
     $("app").classList.remove("hide");
+    if (!$("orders").classList.contains("hide")) void showroom.refresh();
     await Promise.all([
       loadSection(showHandoffs, "handofflist", "Unable to load handoffs.").then(
         () => {
@@ -1424,7 +1461,17 @@ if (hash.has("error") || query.has("error")) {
 }
 if (hash.get("type") === "recovery")
   $("recovery-panel").classList.remove("hide");
-sb.auth.onAuthStateChange((event) => {
+sb.auth.onAuthStateChange((event,session) => {
+  if (event==="SIGNED_OUT" && $("recovery-panel").classList.contains("hide")) {
+    showSignIn("Sign in again to continue.");
+  }
+  if (session && (event==="INITIAL_SESSION" || event==="SIGNED_IN") &&
+      $("recovery-panel").classList.contains("hide") && $("app").classList.contains("hide")) {
+    // Run outside the auth callback so SDK session calls can acquire its lock.
+    setTimeout(()=>{
+      if ($("recovery-panel").classList.contains("hide") && $("app").classList.contains("hide")) void refresh();
+    },0);
+  }
   if (event === "PASSWORD_RECOVERY") {
     $("app").classList.add("hide");
     $("login").classList.remove("hide");
@@ -1460,7 +1507,6 @@ $("signin").onclick = async () => {
     $("authmsg").textContent = error.message;
     return;
   }
-  await refresh();
 };
 $("signin-google").onclick = async () => {
   const button = $("signin-google");
@@ -1597,8 +1643,3 @@ $("addproduct").onsubmit = async (event) => {
     $("cancel-product-edit").disabled = false;
   }
 };
-if (
-  hash.get("type") !== "recovery" &&
-  (await sb.auth.getSession()).data.session
-)
-  refresh();
