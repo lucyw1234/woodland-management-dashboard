@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { dispatchOrderAcknowledgement } from "./order-acknowledgement.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 import { renderPaymentReceipt } from "./payment-receipt-pdf.ts";
 import { logoPng } from "./receipt-logo.ts";
@@ -131,7 +132,15 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
       return reply({error:"Only the fictional acceptance order is available"},404);
     if (action==="phase2_payment") {
       const [row]=await query("select woodland.phase2_payment($1,$2,$3::text::jsonb) result",[me.id,id,encoded]);
+      if(!acceptance && data.operation==="verify") {
+        try {await dispatchOrderAcknowledgement(query,id);}
+        catch {console.error("Order acknowledgement dispatch requires reconciliation");}
+      }
       return reply(row.result);
+    }
+    if(action==="phase2_ack_retry" && !acceptance) {
+      if(me.role!=="owner") return reply({error:"Owner approval is required"},403);
+      return reply({state:await dispatchOrderAcknowledgement(query,id,true)});
     }
     if (action==="phase2_finalize_terms") {
       if (me.role!=="owner") return reply({error:"Owner approval is required"},403);

@@ -1,3 +1,4 @@
+import { orderAcknowledgementDeliveryUpdate } from "./order-acknowledgement.ts";
 import { acceptanceQuery, phase2, phase2FinanceEnabled, receiptDeliveryUpdate } from "./phase2.ts";
 import { showroom } from "./showroom.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
@@ -60,6 +61,7 @@ Deno.serve(async(req)=>{
       return Response.redirect("https://woodland-management-dashboard.vercel.app/",302);
     }
     if(!sql||!BASE||!PUB)return reply({error:"Dashboard backend unavailable"},503);
+    if(action==="phase2_ack_delivery_update")return await orderAcknowledgementDeliveryUpdate(req,query,reply);
     if(action==="phase2_delivery_update")return await receiptDeliveryUpdate(req,query,reply,BASE);
     if(action==="phase2_qa_delivery_update"){
       const [scope]=await query("select 1 from woodland_qa.release_control where singleton and enabled and expires_at>clock_timestamp()");
