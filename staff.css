@@ -940,3 +940,21 @@ label {
 
 .showroom-tabs { flex-wrap:nowrap; overflow-x:auto; padding-bottom:.35rem; }
 .showroom-tabs button { flex:0 0 auto; white-space:nowrap; min-height:44px; }
+
+.showroom-compact-payments {
+  display:grid;
+  grid-template-columns:max-content 1fr;
+  gap:0 .5rem;
+  width:max-content;
+  min-width:8.5rem;
+  margin:0;
+  line-height:1.2;
+  font-variant-numeric:tabular-nums;
+}
+.showroom-compact-payments dt { display:grid; grid-template-columns:1fr auto; gap:.35rem; }
+.showroom-compact-payments dt::after { content:"="; }
+.showroom-compact-payments dd { margin:0; text-align:right; white-space:nowrap; }
+.showroom-compact-payments .showroom-balance { font-weight:750; color:var(--burgundy); }
+.showroom-terms-label { grid-column:1 / -1; font-size:.75rem; margin-top:.1rem; }
+.showroom-table td:has(.showroom-compact-payments) { padding-block:.35rem; }
+.product-photo-retry[hidden] { display:none; }

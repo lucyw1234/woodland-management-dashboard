@@ -188,7 +188,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
  
   let page=0, view="all", listRequest=0, openRequest=0, timer, busy=false;
   options(sales,types,"All sales types");
-  options(filter,statuses,"All statuses");
+  options(filter,{...lifecycleLabels,draft:"Draft",cancelled:"Cancelled"},"All statuses");
   const get=(action,params={})=>api(action+"&"+new URLSearchParams(params));
   const say=(text)=>{message.textContent=text;};
   const errorText=(error)=>error.message || "Request could not be completed";
@@ -254,6 +254,28 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     ]) summary.append(node("dt",label),node("dd",money(value,"—")));
     return summary;
   }
+  function compactPayments(order) {
+    const summary=node("dl");
+    summary.className="showroom-compact-payments";
+    const formatter=new Intl.NumberFormat("en-KE",{maximumFractionDigits:2});
+    for(const [label,value] of [
+      ["Price",order.quoted_total_kes],["Transport",order.customer_transport_kes],
+      ["Total",order.total_payable_kes],["Paid",order.verified_payments_kes],
+      ["Balance",order.balance_kes],...(Number(order.pending_payments_kes)>0?
+        [["Pending Payment",order.pending_payments_kes]]:[])
+    ]){
+      const title=node("dt",label);
+      const amount=node("dd",value==null?"Not set":formatter.format(Number(value)));
+      if(label==="Balance"){title.className="showroom-balance";amount.className="showroom-balance";}
+      summary.append(title,amount);
+    }
+    if(!order.terms_confirmed){
+      const marker=node("div",order.status==="draft"?"Draft":"Unconfirmed");
+      marker.className="showroom-terms-label";
+      summary.append(marker);
+    }
+    return summary;
+  }
   async function refresh() {
     const serial=++listRequest;
     results.replaceChildren(node("p","Loading…"));
@@ -292,25 +314,25 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
           return [orderButton(r),r.product_name,r.frame,workLabels[r.frame_work_status],gallery];
         })));
       else if(view==="installments") results.replaceChildren(table(
-        ["Order and payment history","Customer","Furniture","Payment summary","Verified deposit","Payment progress","Agreed period","Next instalment"],
+        ["Order and payment history","Customer","Furniture","Payment summary (KES)","Verified deposit","Payment progress","Agreed period","Next instalment"],
         rows.map(r=>{
           const payable=Number(r.total_payable_kes);
           const paid=Number(r.verified_payments_kes);
           const progress=payable>0?Math.min(100,Math.round(100*paid/payable)):null;
           const progressLabel=progress===null?"—":progress===100&&r.terms_confirmed&&Number(r.balance_kes)===0?
             "100% · Fully paid":progress+"%";
-          return [orderButton(r),r.customer_name,r.product_name,financialSummary(r),money(r.verified_deposit_kes),progressLabel,r.instalment_period,r.next_instalment_date];
+          return [orderButton(r),r.customer_name,r.product_name,compactPayments(r),money(r.verified_deposit_kes),progressLabel,r.instalment_period,r.next_instalment_date];
         })));
       else results.replaceChildren(table(
-        ["Order","Customer","Product","Payment summary",view==="fabrication"?"Fabrication":"Status","Delivery arrangement","Expected delivery","Served by"],
+        ["Order","Customer","Product","Payment summary (KES)",view==="fabrication"?"Fabrication":"Status","Delivery arrangement","Expected delivery","Served by"],
         rows.map(r=>{
           const customer=node("div");
           const contact=contactActions();
           contact.update(r.customer_phone);
           customer.append(node("span",r.customer_name),contact.actions);
           const stage=view==="fabrication"?workLabels[r.fabrication_status]:
-            ["cancelled","delivered"].includes(r.status.toLowerCase())?status(r.status):lifecycleLabels[r.operational_status]||status(r.status);
-          return [orderButton(r),customer,r.product_name,financialSummary(r),stage,[r.handover_method==="collection"?"Showroom collection":r.handover_method==="delivery"?"Delivery":null,transport[r.transport_agreement]].filter(Boolean).join(" · "),
+            lifecycleLabels[r.display_status]||status(r.display_status||r.status);
+          return [orderButton(r),customer,r.product_name,compactPayments(r),stage,[r.handover_method==="collection"?"Showroom collection":r.handover_method==="delivery"?"Delivery":null,transport[r.transport_agreement]].filter(Boolean).join(" · "),
             nairobi(r.delivery_date,Boolean(r.scheduled_delivery_time)),r.served_by_name];
         })));
       byId("showroom-pagination").hidden=!page&&!data.more;

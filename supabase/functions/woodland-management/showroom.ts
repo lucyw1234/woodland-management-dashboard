@@ -19,8 +19,12 @@ const orderAmounts = `
 const shortReference = String.raw`regexp_replace(o.external_order_id,'^(WDL-[0-9]{4}-)0+([0-9]{2,})$','\1\2')`;
 const confirmedTerms = "(o.confirmed_at is not null and o.quoted_total_kes is not null and t.customer_transport_kes is not null) as terms_confirmed";
 const payable = "o.quoted_total_kes+coalesce(t.customer_transport_kes,0)";
+const displayStatus = "case when lower(o.status) in ('cancelled','delivered') then lower(o.status) " +
+  "else coalesce(o.operational_status,case lower(o.status) when 'confirmed' then 'received' " +
+  "when 'in production' then 'production' when 'in_production' then 'production' " +
+  "when 'pending order' then 'pending' else lower(o.status) end) end";
 const orderList = `
-  select o.id,o.external_order_id,o.status,o.sales_type,o.created_at,o.delivery_date,
+  select o.id,o.external_order_id,o.status,${displayStatus} as display_status,o.sales_type,o.created_at,o.delivery_date,
     o.operational_status,o.frame_work_status,o.fabrication_status,o.payment_arrangement,o.instalment_period,o.next_instalment_date,
     o.transport_agreement,o.handover_method,o.scheduled_delivery_time,o.customer_specifications->>'colour' as colour,o.customer_specifications->>'frame' as frame,
     c.full_name as customer_name,c.phone as customer_phone,coalesce(o.showroom_product,p.name) as product_name,
@@ -65,7 +69,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
             when 'installments' then o.payment_arrangement='installments' and lower(o.status)<>'cancelled'
             when 'delivered' then lower(o.status)='delivered'
             else true end
-          and ($4='' or case when o.status='confirmed' then 'received' else lower(o.status) end=$4)
+          and ($4='' or ($4='draft' and lower(o.status)='draft') or ${displayStatus}=$4)
         order by o.created_at desc,o.id limit 26 offset $5`,
         [needle,arg("type"),arg("view"),arg("status"),page*25]);
       const [{ total }] = await query("select count(*)::int total from woodland.orders");

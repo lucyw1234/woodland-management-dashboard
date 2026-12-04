@@ -26,15 +26,15 @@ async function cataloguePhotos(rows) {
     ...row,
     image_urls: photoList(row.image_urls),
     published_image_urls: row.catalog_approved ? photoList(row.published_image_urls) : [],
-    preview_image_urls: [],
+    preview_image_urls: [] as (string | null)[],
   }));
-  const draftPaths = new Map();
+  const draftPaths = new Set<string>();
   for (const product of products) {
     if (product.catalog_approved) continue;
     for (const path of product.image_urls) {
       if (path.startsWith(product.id + "/") && !/[\\?#]/.test(path) &&
           !path.split("/").some(segment => !segment || segment === "." || segment === "..")) {
-        draftPaths.set(path, product);
+        draftPaths.add(path);
       }
     }
   }
@@ -43,9 +43,10 @@ async function cataloguePhotos(rows) {
   const service = createClient(BASE, key, { auth: { persistSession: false, autoRefreshToken: false } });
   try {
     const { data } = await service.storage.from("woodland-product-photos")
-      .createSignedUrls([...draftPaths.keys()], 600);
-    for (const result of data || []) {
-      if (result.signedUrl) draftPaths.get(result.path)?.preview_image_urls.push(result.signedUrl);
+      .createSignedUrls([...draftPaths], 600);
+    const byPath=new Map((data||[]).filter(result=>result.signedUrl).map(result=>[result.path,result.signedUrl]));
+    for(const product of products) {
+      if(!product.catalog_approved) product.preview_image_urls=product.image_urls.map(path=>byPath.get(path)??null);
     }
   } catch {
     // Keep the catalogue available if private photo signing is temporarily unavailable.
@@ -111,6 +112,16 @@ Deno.serve(async(req)=>{
     if(req.method==="GET"&&action==="handoffs"){
       const rows=await query("select h.id handoff_id,c.id conversation_id,l.customer_name,c.whatsapp_jid,c.control_state,h.reason,h.assigned_to,h.created_at from woodland.handoff_requests h join woodland.conversations c on c.id=h.conversation_id join woodland.leads l on l.id=c.lead_id where h.request_status in ('pending','acknowledged') order by h.created_at desc limit 60");
       return reply({handoffs:rows});
+    }
+    if(req.method==="GET"&&action==="product_photos"){
+      const id=u.searchParams.get("id")||"";
+      if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))return reply({error:"Select a valid product"},400);
+      const rows=await query("select id,image_urls,published_image_urls,catalog_approved from woodland.products where id=$1",[id]);
+      if(!rows.length)return reply({error:"Product not found"},404);
+      const [product]=await cataloguePhotos(rows);
+      const urls=product.catalog_approved?product.published_image_urls:product.preview_image_urls;
+      if(!urls.some(Boolean))return reply({error:"Product photos are temporarily unavailable"},503);
+      return reply({urls});
     }
     if(req.method==="GET"&&action==="products"){
       const columns="p.id,p.name,p.category,p.description,p.starting_price_kes,p.availability,p.image_urls,p.published_image_urls,p.catalog_approved,p.ai_visible";
