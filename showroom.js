@@ -712,9 +712,10 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     const reopen=()=>acceptance?openFinanceAcceptance():openOrder(order.id);
     const save=(action,id,data,message)=>run(async()=>{
       const result=await call(action,id,data);
+      const confirmation=typeof message==="function"?message(result):message;
       await reopen();
       if(!acceptance) await refresh();
-      say(typeof message==="function"?message(result):message);
+      say(confirmation);
     });
     try {
       const history=await call("phase2_history",order.id);
