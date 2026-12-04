@@ -278,9 +278,10 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         rows.map(r=>[orderButton(r),r.customer_name,r.product_name,r.colour,r.fabric_code,r.fabric_source,
           r.fabric_photo?photo(r.fabric_photo,"View fabric",true):"—",r.fabric_quantity,
           button("Mark purchased",async (event)=>{
-            event.currentTarget.disabled=true;
+            const control=event.currentTarget;
+            control.disabled=true;
             try {await api("showroom_save",{id:r.id,version:r.version,operation:"fabric_bought"});await refresh();}
-            catch(error){event.currentTarget.disabled=false;results.prepend(node("p",errorText(error)));}
+            catch(error){control.disabled=false;results.prepend(node("p",errorText(error)));}
           })])));
       else if (view==="frames") results.replaceChildren(table(
         ["Order","Furniture","Frame Description","Frame work","Inspiration photos"],
