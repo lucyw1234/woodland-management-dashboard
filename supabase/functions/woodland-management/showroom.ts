@@ -22,7 +22,7 @@ const payable = "o.quoted_total_kes+coalesce(t.customer_transport_kes,0)";
 const orderList = `
   select o.id,o.external_order_id,o.status,o.sales_type,o.created_at,o.delivery_date,
     o.operational_status,o.frame_work_status,o.fabrication_status,o.payment_arrangement,o.instalment_period,o.next_instalment_date,
-    o.transport_agreement,o.scheduled_delivery_time,o.customer_specifications->>'colour' as colour,o.customer_specifications->>'frame' as frame,
+    o.transport_agreement,o.handover_method,o.scheduled_delivery_time,o.customer_specifications->>'colour' as colour,o.customer_specifications->>'frame' as frame,
     c.full_name as customer_name,c.phone as customer_phone,coalesce(o.showroom_product,p.name) as product_name,
     coalesce(ss.display_name,s.display_name) as served_by_name,o.quoted_total_kes,t.customer_transport_kes,
     b.verified_payments_kes,payment.pending_payments_kes,${confirmedTerms},
@@ -46,8 +46,8 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
   const needle = arg("q").trim().slice(0, 160);
   const page = Math.min(10000, Math.max(0, Number.parseInt(arg("page"), 10) || 0));
   const id = arg("id");
-  const storage = () => createClient(base, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "",
-    { auth: { persistSession: false, autoRefreshToken: false } }).storage.from(photoBucket);
+  const storage = (bucket=photoBucket) => createClient(base, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "",
+    { auth: { persistSession: false, autoRefreshToken: false } }).storage.from(bucket);
 
   if (!["owner","manager"].includes(me.role)) return reply({error:"Owner or Manager access required"},403);
 
@@ -58,9 +58,9 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
           and ($2='' or o.sales_type=$2)
           and case $3
             when 'fabric' then o.fabric_required and not o.fabric_bought and lower(o.status) not in ('cancelled','delivered')
-            when 'frames' then o.frame_work_status in ('pending','in_progress') and lower(o.status) not in ('cancelled','delivered')
-            when 'production' then (o.operational_status='production' or (o.operational_status is null and lower(o.status) in ('in production','in_production'))) and lower(o.status) not in ('cancelled','delivered')
-            when 'fabrication' then o.fabrication_status='in_progress' and lower(o.status) not in ('cancelled','delivered')
+            when 'frames' then o.sales_type='custom' and o.frame_work_status in ('pending','in_progress') and lower(o.status) not in ('cancelled','delivered')
+            when 'production' then (o.sales_type='custom' or o.sales_type is null) and (o.operational_status='production' or (o.operational_status is null and lower(o.status) in ('in production','in_production'))) and lower(o.status) not in ('cancelled','delivered')
+            when 'fabrication' then o.sales_type='custom' and o.fabrication_status='in_progress' and lower(o.status) not in ('cancelled','delivered')
             when 'ready' then (o.operational_status='ready' or (o.operational_status is null and lower(o.status)='ready')) and lower(o.status) not in ('cancelled','delivered')
             when 'installments' then o.payment_arrangement='installments' and lower(o.status)<>'cancelled'
             when 'delivered' then lower(o.status)='delivered'
@@ -82,7 +82,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
     if (action === "showroom_stock") {
       return reply({ items: await query(`
         select id,item_code,name,status from woodland.ready_mades
-        where status in ('Available','Reserved')
+        where status in ('Available','Reserved') and source is distinct from 'dashboard_pilot_test'
           and strpos(lower(concat_ws(' ',id,item_code,name)),lower($1))>0
         order by name,id limit 25`,[needle]) });
     }
@@ -92,6 +92,13 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
       return reply({ me:me.id, staff, showroom_me:showroom_staff.find(person=>person.current)?.id, showroom_staff });
     }
     if (!idPattern.test(id)) return reply({error:"Select a valid record"},400);
+    if (action === "showroom_stock_media") {
+      const rows=await query("select id,object_path from woodland.ready_made_photos where ready_made_id=$1 order by created_at,id",[id]);
+      if(!rows.length) return reply({photos:[]});
+      const {data,error}=await storage("woodland-product-photos").createSignedUrls(rows.map(row=>row.object_path),120);
+      if(error) return reply({error:"Stock photos are temporarily unavailable"},502);
+      return reply({photos:data.map(item=>item.signedUrl).filter(Boolean)});
+    }
     if (action === "showroom_order") {
       const [order] = await query(`
         select o.*,o.updated_at::text as version,c.full_name as customer_name,c.phone as customer_phone,
@@ -134,7 +141,8 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
     }
   }
 
-  if (req.method === "POST" && action === "showroom_upload") {
+  const stockUpload=action==="showroom_stock_upload";
+  if (req.method === "POST" && (action === "showroom_upload" || stockUpload)) {
     if (!idPattern.test(id)) return reply({error:"Select a valid order"},400);
     if (Number(req.headers.get("content-length"))>4400000) return reply({error:"Maximum photo size is 4 MB"},413);
     const form = await req.formData();
@@ -142,7 +150,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
     const kind = String(form.get("kind") || "");
     const attachment = String(form.get("attachment") || "");
     if (!(file instanceof File) || !Object.hasOwn(photos,file.type) || !file.size || file.size>4194304 ||
-      !["inspiration","fabric","repair"].includes(kind) || !idPattern.test(attachment || "")) {
+      (!stockUpload && !["inspiration","fabric","repair"].includes(kind)) || !idPattern.test(attachment || "")) {
       return reply({error:"Choose a JPG, PNG or WebP photo up to 4 MB"},400);
     }
     const header = new Uint8Array(await file.slice(0,12).arrayBuffer());
@@ -152,22 +160,37 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
           file.type==="image/webp" && matches(0,[82,73,70,70]) && matches(8,[87,69,66,80]))) {
       return reply({error:"The photo content does not match its file type"},400);
     }
-    const [order] = await query("select sales_type,status,fabric_required from woodland.orders where id=$1",[id]);
-    if (!order?.sales_type || order.status!=="draft" ||
-        (kind==="repair" && order.sales_type!=="repair") || (kind==="fabric" && !order.fabric_required)) {
-      return reply({error:"This order does not accept that photo"},409);
+    if (stockUpload) {
+      const [item]=await query("select id from woodland.ready_mades where id=$1",[id]);
+      if(!item) return reply({error:"Stock item not found"},404);
+    } else {
+      const [order] = await query("select sales_type,status,fabric_required from woodland.orders where id=$1",[id]);
+      if (!order?.sales_type || order.status!=="draft" ||
+          (kind==="repair" && order.sales_type!=="repair") || (kind==="fabric" && !order.fabric_required)) {
+        return reply({error:"This order does not accept that photo"},409);
+      }
     }
-    const objectPath = id+"/"+attachment+"."+photos[file.type];
-    const bucket = storage();
+    const objectPath = (stockUpload?"ready-mades/":"")+id+"/"+attachment+"."+photos[file.type];
+    if(stockUpload) {
+      const [existing]=await query("select ready_made_id,object_path,uploaded_by from woodland.ready_made_photos where id=$1",[attachment]);
+      if(existing) {
+        if(existing.ready_made_id===id && existing.object_path===objectPath && existing.uploaded_by===me.id) return reply({id:attachment});
+        return reply({error:"Attachment already exists"},409);
+      }
+    }
+    const bucket=storage(stockUpload?"woodland-product-photos":photoBucket);
     const {error} = await bucket.upload(objectPath,file,{contentType:file.type,upsert:false});
     if (error && !["409","Duplicate"].includes(String(("statusCode" in error ? error.statusCode : undefined) ?? ("status" in error ? error.status : undefined)))) return reply({error:"Photo could not be uploaded"},502);
     try {
-      const rows=await query(`
+      const rows=stockUpload?await query(
+        "insert into woodland.ready_made_photos(id,ready_made_id,object_path,uploaded_by) values($1,$2,$3,$4) on conflict(id) do nothing returning id",
+        [attachment,id,objectPath,me.id]):await query(`
         insert into woodland.order_attachments(id,order_id,kind,object_path,original_name,uploaded_by)
         values($1,$2,$3,$4,$5,$6) on conflict(id) do nothing returning id`,
         [attachment,id,kind,objectPath,file.name.slice(0,180),me.id]);
       if (!rows.length) {
-        const [existing]=await query("select id from woodland.order_attachments where id=$1 and order_id=$2 and kind=$3 and object_path=$4 and uploaded_by=$5",
+        const [existing]=stockUpload?await query("select id from woodland.ready_made_photos where id=$1 and ready_made_id=$2 and object_path=$3 and uploaded_by=$4",
+          [attachment,id,objectPath,me.id]):await query("select id from woodland.order_attachments where id=$1 and order_id=$2 and kind=$3 and object_path=$4 and uploaded_by=$5",
           [attachment,id,kind,objectPath,me.id]);
         if (!existing) {
           if (!error) await bucket.remove([objectPath]);

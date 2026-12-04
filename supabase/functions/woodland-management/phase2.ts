@@ -22,6 +22,18 @@ export async function phase2FinanceEnabled(base:string,query:Query):Promise<bool
   return config?.issuance_enabled===true;
 }
 
+export async function manualPaymentsEnabled(base:string,query:Query):Promise<boolean> {
+  if (base!==productionUrl) return phase2FinanceMode(base)==="test";
+  const [settings]=await query("select manual_enabled from woodland.showroom_payment_control where singleton");
+  return settings?.manual_enabled===true;
+}
+
+async function manualPaymentVerificationEnabled(base:string,query:Query):Promise<boolean> {
+  if(base!==productionUrl) return phase2FinanceMode(base)==="test";
+  const [settings]=await query("select manual_enabled and verification_enabled as enabled from woodland.showroom_payment_control where singleton");
+  return settings?.enabled===true;
+}
+
 export function recipientNumber(input: string): string {
   const text=input.trim().replace(/[\s().-]/g,"");
   const digits=text.replace(/^\+/,"").replace(/^0(?=[17]\d{8}$)/,"254");
@@ -83,9 +95,12 @@ export function acceptanceQuery(query:Query):Query {
 }
 
 export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Query,reply:Reply,base:string,acceptance?:Acceptance) {
-  if (!acceptance && !(await phase2FinanceEnabled(base,query))) return reply({error:"Showroom finance is disabled"},503);
+  const issuanceEnabled=Boolean(acceptance) || await phase2FinanceEnabled(base,query);
+  const ledgerAction=["phase2_history","phase2_payment","phase2_finalize_terms"].includes(action);
+  if (!acceptance && (ledgerAction ? !(await manualPaymentsEnabled(base,query)) : !issuanceEnabled))
+    return reply({error:ledgerAction?"Manual payments are disabled":"Official receipts are disabled"},503);
   const isTest=Boolean(acceptance) || phase2FinanceMode(base)==="test";
-  const canSend=acceptance?Boolean(Deno.env.get("WOODLAND_EVOLUTION_KEY") && Deno.env.get("WOODLAND_EVOLUTION_URL")):Deno.env.get("WOODLAND_PHASE2_WHATSAPP_ENABLED")==="true";
+  const canSend=issuanceEnabled && (acceptance?Boolean(Deno.env.get("WOODLAND_EVOLUTION_KEY") && Deno.env.get("WOODLAND_EVOLUTION_URL")):Deno.env.get("WOODLAND_PHASE2_WHATSAPP_ENABLED")==="true");
   if (!["owner","manager"].includes(me.role)) return reply({error:"Owner or Manager access required"},403);
   if (req.method==="GET" && action==="phase2_receipts") {
     const needle=(url.searchParams.get("q")||"").trim().slice(0,160);
@@ -110,7 +125,7 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
       from woodland.order_payments p left join woodland.receipts r on r.payment_id=p.id and r.phase2_snapshot is not null
       left join woodland.receipt_delivery_jobs j on j.receipt_id=r.id
       where p.order_id=$1 and p.recorded_by is not null order by p.paid_at,p.id`,[id]);
-    return reply({payments:rows,can_approve:me.role==="owner",can_issue:true,can_resend:me.role==="owner",
+    return reply({payments:rows,can_approve:me.role==="owner",can_verify:me.role==="owner" && (Boolean(acceptance) || await manualPaymentVerificationEnabled(base,query)),can_issue:issuanceEnabled,can_resend:me.role==="owner",
       can_send:canSend});
   }
   if (req.method==="GET" && action==="phase2_download") {
@@ -130,6 +145,10 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
     if (acceptance && ["phase2_payment","phase2_finalize_terms"].includes(action) && id!==acceptance.orderId)
       return reply({error:"Only the fictional acceptance order is available"},404);
     if (action==="phase2_payment") {
+      if(data.operation==="verify"){
+        if(me.role!=="owner") return reply({error:"Owner verification required"},403);
+        if(!acceptance && !(await manualPaymentVerificationEnabled(base,query))) return reply({error:"Production payment verification is disabled"},503);
+      }
       const [row]=await query("select woodland.phase2_payment($1,$2,$3::text::jsonb) result",[me.id,id,encoded]);
       return reply(row.result);
     }

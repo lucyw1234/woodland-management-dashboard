@@ -81,7 +81,7 @@ function contactActions() {
 }
 
 
-async function preparePhoto(file) {
+export async function preparePhoto(file) {
   const supported=["image/jpeg","image/png","image/webp"].includes(file.type);
   if (!file.size || file.size>40*1024*1024) throw Error("Choose a photograph under 40 MB.");
   if(supported && file.size<=4194304) return file;
@@ -185,7 +185,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
   const search=byId("showroom-search");
   const sales=byId("showroom-type");
   const filter=byId("showroom-status");
-  const depositEstimates=new Map();
+ 
   let page=0, view="all", listRequest=0, openRequest=0, timer, busy=false;
   options(sales,types,"All sales types");
   options(filter,statuses,"All statuses");
@@ -310,7 +310,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
           customer.append(node("span",r.customer_name),contact.actions);
           const stage=view==="fabrication"?workLabels[r.fabrication_status]:
             ["cancelled","delivered"].includes(r.status.toLowerCase())?status(r.status):lifecycleLabels[r.operational_status]||status(r.status);
-          return [orderButton(r),customer,r.product_name,financialSummary(r),stage,transport[r.transport_agreement],
+          return [orderButton(r),customer,r.product_name,financialSummary(r),stage,[r.handover_method==="collection"?"Showroom collection":r.handover_method==="delivery"?"Delivery":null,transport[r.transport_agreement]].filter(Boolean).join(" · "),
             nairobi(r.delivery_date,Boolean(r.scheduled_delivery_time)),r.served_by_name];
         })));
       byId("showroom-pagination").hidden=!page&&!data.more;
@@ -370,12 +370,18 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     });
     if(!delivered) lifecycle.querySelector('option[value="delivered"]').disabled=true;
     else for(const option of lifecycle.options) option.disabled=option.value!=="delivered";
-    field(fields,"Frame work","frame_work_status",order.frame_work_status,{choices:workLabels,placeholder:"Unspecified"});
-    field(fields,"Fabrication","fabrication_status",order.fabrication_status,{choices:workLabels,placeholder:"Unspecified"});
+    if(order.sales_type==="custom"){
+      field(fields,"Frame work","frame_work_status",order.frame_work_status,{choices:workLabels,placeholder:"Unspecified"});
+      field(fields,"Fabrication","fabrication_status",order.fabrication_status,{choices:workLabels,placeholder:"Unspecified"});
+    }
+    if(order.sales_type==="repair"){
+      field(fields,"Repair progress","repair_progress",order.repair_progress,{choices:{pending:"Repair pending",in_progress:"Repair in progress",completed:"Repair completed"},placeholder:"Unspecified"});
+      field(fields,"Expected repair completion","expected_repair_date",order.expected_repair_date,{type:"date"});
+    }
   }
   function render(type,staff,detail={}) {
     const enabled=isEnabled();
-    const order=detail.order || {};
+    const order=detail.order || {sales_type:type};
     const id=order.id || (enabled ? crypto.randomUUID() : null);
     const locked=Boolean(order.id && order.status!=="draft");
     const closed=locked;
@@ -432,9 +438,9 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       field(product,"Product or furniture name","showroom_product",order.showroom_product,{required:true,maxLength:180});
     }
     if(type==="repair") field(product,"Repair details","repair_details",specs.repair_details,{required:true,minLength:5,maxLength:2000,textarea:true,wide:true});
-    if(type!=="ready_made"){
+    if(type!=="ready_made") field(product,"Stitching specifications","stitching",specs.stitching,{maxLength:1000,textarea:true,rows:5,wide:true});
+    if(type==="custom"){
       field(product,"Frame Description","frame",specs.frame,{maxLength:1000,textarea:true,rows:5,wide:true});
-      field(product,"Stitching specifications","stitching",specs.stitching,{maxLength:1000,textarea:true,rows:5,wide:true});
  
       const measurement=field(product,"Measurement type","measurement_type",specs.measurement_type||"standard",{choices:{standard:"Standard",custom:"Custom"},required:true});
       const dimensions=field(product,"Custom dimensions","dimensions",specs.dimensions,{maxLength:160});
@@ -462,7 +468,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     ];
 
     const pricing=group(form,"Pricing and transport");
-    field(pricing,"Agreed sales price (KES)","quoted_total_kes",order.quoted_total_kes,{type:"number",min:0,max:9999999999.99,step:".01",disabled:locked});
+    field(pricing,type==="repair"?"Agreed repair price (KES)":"Agreed sales price (KES)","quoted_total_kes",order.quoted_total_kes,{type:"number",min:0,max:9999999999.99,step:".01",disabled:locked});
     const arrangement=field(pricing,"Payment arrangement","payment_arrangement",order.payment_arrangement||"full",
       {choices:{full:"Full Payment",installments:"Installments (Lipa Mdogo Mdogo)"},required:true,disabled:locked});
     field(pricing,"Transport agreement","transport_agreement",order.transport_agreement,{choices:transport,disabled:locked,placeholder:"Choose an agreement"});
@@ -477,9 +483,8 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     const preview=node("p");
     preview.className="showroom-wide";
     preview.setAttribute("aria-live","polite");
-    const deposit=field(pricing,"Initial Payment / Deposit (KES)","",depositEstimates.get(id),{type:"number",min:0,step:".01",disabled:locked});
-    deposit.addEventListener("input",()=>depositEstimates.set(id,deposit.value));
-    const note=node("p",financeEnabled()?"Estimate only. Record the payment in Payments and receipts after the agreed terms are finalized.":"Payment recording is disabled. Use this field to preview a possible deposit.");
+    const deposit=field(pricing,"Initial Payment / Deposit (KES)","initial_payment_kes",order.initial_payment_kes,{type:"number",min:.01,max:9999999999.99,step:".01",disabled:locked});
+    const note=node("p",financeEnabled()?"The initial amount is saved with the order. Finalize terms, then record it in Payments and receipts.":"The initial amount is saved with the order. Ledger recording is currently disabled.");
     note.className="showroom-wide";
     pricing.append(note,preview);
     const priced=()=> {
@@ -489,7 +494,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       const agreement=form.elements.transport_agreement.value;
       const amount=Math.round(Number(value)*100)+(agreement==="client"?Math.round(fee*100):agreement==="shared"?Math.round(fee*50):0);
       const paid=Math.round(Number(order.verified_payments_kes||0)*100);
-      const entered=Math.round((deposit.valueAsNumber||0)*100);
+      const entered=locked?0:Math.round((deposit.valueAsNumber||0)*100);
       const balance=amount-paid;
       deposit.setCustomValidity(entered>Math.max(0,balance)?"Deposit exceeds the remaining balance.":"");
       preview.textContent="Total payable "+money(amount/100)+" · Verified paid "+money(paid/100)+" · Remaining "+money(balance/100)+
@@ -498,9 +503,16 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     pricing.addEventListener("input",priced);
     priced();
 
-    const delivery=group(form,"Production and delivery");
-    field(delivery,"Production ready","production_ready",order.production_ready,{type:"checkbox"});
-    field(delivery,"Production timeline (days)","timeline_days",order.timeline_days,{type:"number",min:0,max:3650,disabled:locked});
+    const delivery=group(form,type==="custom"?"Production and delivery":"Delivery");
+    if(type==="custom"){
+      field(delivery,"Production ready","production_ready",order.production_ready,{type:"checkbox"});
+      field(delivery,"Production timeline (days)","timeline_days",order.timeline_days,{type:"number",min:0,max:3650,disabled:locked});
+    }
+    const handover=field(delivery,"Delivery or showroom collection","handover_method",order.handover_method,{choices:{delivery:"Delivery",collection:"Showroom collection"}});
+    const location=field(delivery,"Delivery location","delivery_location",order.delivery_location,{maxLength:300});
+    handover.onchange=()=>{location.parentElement.hidden=handover.value==="collection";};
+    handover.onchange();
+    field(delivery,"Delivery notes","delivery_notes",order.delivery_notes,{maxLength:1000,textarea:true,rows:2,wide:true});
     const expectedDate=order.delivery_date ? new Intl.DateTimeFormat("sv-SE",{
       timeZone:"Africa/Nairobi",year:"numeric",month:"2-digit",day:"2-digit"
     }).format(new Date(order.delivery_date)) : "";
@@ -636,6 +648,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       for(const key of Object.keys(data)) data[key]=data[key].trim()||null;
       const specification={...specs};
       for(const key of ["frame","stitching","colour","repair_details","measurement_type","dimensions","units","extras"]){
+        if(!form.elements.namedItem(key)) continue;
         if(data[key])specification[key]=data[key];
         else delete specification[key];
         delete data[key];
@@ -643,7 +656,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       if(Number(form.dataset.preparing)>0){say("Wait for the photograph previews to finish.");return;}
       const photos=[...files].flatMap(([kind,items])=>kind==="fabric"&&!fabricRequired.checked?[]:
         items.map(file=>({kind,file})));
-      for(const key of ["production_ready","fabric_required","fabric_bought"])data[key]=Boolean(data[key]);
+      for(const key of ["production_ready","fabric_required","fabric_bought"])if(form.elements.namedItem(key))data[key]=Boolean(data[key]);
       if(!data.fabric_required)for(const key of ["fabric_code","fabric_source"])data[key]=null;
       if(locked){delete data.customer_id;delete data.ready_made_id;}
       await run(async()=>{
@@ -721,6 +734,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     try {
       const history=await call("phase2_history",order.id);
       if (!section.isConnected) return;
+      if(!history.can_issue) section.append(node("p","Official receipts are currently disabled."));
       if (!order.confirmed_at && order.status==="draft" && history.can_approve) {
         section.append(button("Finalize agreed terms",()=>{
           if(confirm("Finalize the saved price and transport terms for "+order.external_order_id+"?"))
@@ -732,9 +746,10 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         form.hidden=true;
         section.append(button("Record Payment",()=>{form.hidden=!form.hidden;}),form);
         const groupFields=group(form,"Record Payment");
-        const amount=field(groupFields,"Amount received (KES)","amount",acceptance?null:depositEstimates.get(order.id),{type:"number",min:0.01,step:0.01,required:true});
+        const initial=(!acceptance && order.initial_payment_id && !history.payments.some(p=>p.id===order.initial_payment_id));
+        const amount=field(groupFields,"Amount received (KES)","amount",initial?order.initial_payment_kes:null,{type:"number",min:0.01,step:0.01,required:true,readOnly:Boolean(initial)});
         field(groupFields,"Payment date and time (Nairobi)","paid_at",null,{type:"datetime-local",required:true});
-        field(groupFields,"Purpose","purpose",!acceptance&&depositEstimates.get(order.id)?"deposit":null,{choices:{deposit:"Deposit",instalment:"Lipa Mdogo instalment",partial:"Partial payment",final:"Final balance",transport:"Transport",full:"Full payment"},required:true});
+        field(groupFields,"Purpose","purpose",initial?"deposit":null,{choices:{deposit:"Deposit",instalment:"Lipa Mdogo instalment",partial:"Partial payment",final:"Final balance",transport:"Transport",full:"Full payment"},required:true});
         const projected=node("p");
         projected.className="showroom-wide";
         projected.setAttribute("aria-live","polite");
@@ -754,21 +769,18 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         const submit=node("button","Save pending payment");
         submit.type="submit";
         form.append(submit);
-        let requestId=crypto.randomUUID();
+        const requestId=initial?order.initial_payment_id:crypto.randomUUID();
         form.onsubmit=event=>{
           event.preventDefault();
           if (!amount.reportValidity()) return;
           const data=Object.fromEntries(new FormData(form));
-          return save("phase2_payment",order.id,{...data,paid_at:data.paid_at+"+03:00",operation:"record",id:requestId},()=>{
-            if(!acceptance) depositEstimates.delete(order.id);
-            return "Payment recorded as pending.";
-          });
+          return save("phase2_payment",order.id,{...data,paid_at:data.paid_at+"+03:00",operation:"record",id:requestId},"Payment recorded as pending.");
         };
       }
       for (const payment of history.payments) {
         const row=node("div");
         row.append(node("p",[money(payment.amount_kes),payment.purpose,payment.payment_method,payment.verification_status].filter(Boolean).join(" · ")));
-        if (history.can_approve && payment.verification_status==="pending") {
+        if ((history.can_verify??history.can_approve) && payment.verification_status==="pending") {
           row.append(button("Verify payment",()=>{
             const reason=prompt("Record how you confirmed the funds were received.");
             if (reason && confirm("Verify that Woodland received this payment?")) return save("phase2_payment",order.id,

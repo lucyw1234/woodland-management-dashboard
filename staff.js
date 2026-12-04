@@ -1,4 +1,4 @@
-import { bindShowroom } from "./showroom.js";
+import { bindShowroom, preparePhoto } from "./showroom.js";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 const config = {
     url: "https://xwhxvzlsawfktnezogng.supabase.co",
@@ -10,6 +10,7 @@ let current = null,
   staffRole = "",
   showroomOrdersEnabled = false,
   phase2FinanceEnabled = false,
+  showroomManualPaymentsEnabled = false,
   editingProductId = null;
 let sessionRefresh;
 let authEpoch=0;
@@ -19,6 +20,7 @@ function showSignIn(message) {
   staffRole="";
   showroomOrdersEnabled=false;
   phase2FinanceEnabled=false;
+  showroomManualPaymentsEnabled=false;
   editingProductId=null;
   $("showroom-dialog").close();
   $("app").classList.add("hide");
@@ -170,6 +172,7 @@ async function refresh() {
     staffRole = data.role || "";
     showroomOrdersEnabled = data.showroom_orders_enabled === true;
     phase2FinanceEnabled = data.phase2_finance_enabled === true;
+    showroomManualPaymentsEnabled = data.showroom_manual_payments_enabled === true;
     $("pc").textContent = data.products ?? "—";
     $("hc").textContent = data.handoffs ?? "—";
     $("nav-count").textContent = data.handoffs ?? "";
@@ -632,6 +635,119 @@ for (const [id,delta] of [["product-prev",-1],["product-next",1]]) {
     });
   });
 }
+function readyPhotoPicker(container) {
+  let pending=0;
+  const staged=[];
+  const previews=element("div",null,"showroom-gallery");
+  const tools=element("div",null,"showroom-actions");
+  function control(capture) {
+    const input=document.createElement("input");
+    input.type="file";
+    input.accept="image/*";
+    input.hidden=true;
+    input.multiple=!capture;
+    if(capture) input.setAttribute("capture","environment");
+    const choose=element("button",capture?"Take Photo":"Upload Photos");
+    choose.type="button";
+    choose.onclick=()=>input.click();
+    input.onchange=async()=>{
+      const files=[...input.files];
+      input.value="";
+      pending++;
+      try {
+        for(const source of files) {
+          const file=await preparePhoto(source);
+          const item={id:crypto.randomUUID(),file};
+          staged.push(item);
+          const wrap=element("div");
+          const thumbnail=element("img",null,"showroom-photo");
+          thumbnail.alt="Stock photo preview";
+          const url=URL.createObjectURL(file);
+          thumbnail.onload=thumbnail.onerror=()=>URL.revokeObjectURL(url);
+          thumbnail.src=url;
+          const remove=element("button","Remove");
+          remove.type="button";
+          remove.onclick=()=>{staged.splice(staged.indexOf(item),1);wrap.remove();};
+          wrap.append(thumbnail,remove);
+          previews.append(wrap);
+        }
+      } catch(error){showError(error);}
+      finally{pending--;}
+    };
+    tools.append(input,choose);
+  }
+  control(true);
+  control(false);
+  container.append(tools,previews);
+  return {
+    get busy(){return pending>0;},
+    async save(id){
+      for(const {id:attachment,file} of staged){
+        const form=new FormData();
+        form.append("attachment",attachment);
+        form.append("photo",file);
+        await api("showroom_stock_upload&"+new URLSearchParams({id}),form);
+      }
+      staged.length=0;
+      previews.replaceChildren();
+    }
+  };
+}
+
+function readyPhotoPanel(card,record) {
+  const gallery=element("div",null,"showroom-gallery");
+  const text=element("p");
+  const query="showroom_stock_media&"+new URLSearchParams({id:record.id});
+  const reload=async()=>{
+    try {
+      const {photos}=await api(query);
+      gallery.replaceChildren();
+      text.textContent="";
+      photos.forEach((url,index)=>{
+        const open=element("button");
+        open.type="button";
+        const thumbnail=element("img",null,"showroom-photo");
+        thumbnail.alt=record.name+" photo "+(index+1);
+        thumbnail.loading="lazy";
+        thumbnail.src=url;
+        thumbnail.onerror=()=>{text.textContent="Some previews expired. Refresh photos to retry.";};
+        open.onclick=async()=>{
+          try {
+            const fresh=await api(query);
+            if(fresh.photos.length) openProductPhotoViewer(fresh.photos,Math.min(index,fresh.photos.length-1),record.name);
+          } catch(error){showError(error);}
+        };
+        open.append(thumbnail);
+        gallery.append(open);
+      });
+    } catch(error){text.textContent=error.message;}
+  };
+  const refreshPhotos=element("button","Refresh photos");
+  refreshPhotos.type="button";
+  refreshPhotos.onclick=reload;
+  card.append(gallery,text,refreshPhotos);
+  refreshPhotos.hidden=!record.photo_count;
+  if(record.photo_count) void reload();
+  const edit=element("details");
+  edit.append(element("summary","Add stock photos"));
+  const picker=readyPhotoPicker(edit);
+  const save=element("button","Save photos");
+  save.type="button";
+  save.onclick=async()=>{
+    if(picker.busy){text.textContent="Wait for the previews to finish.";return;}
+    save.disabled=true;
+    try {
+      await picker.save(record.id);
+      refreshPhotos.hidden=false;
+      await reload();
+      text.textContent="Stock photos saved.";
+    } catch(error){text.textContent=error.message+" Select Save photos again to retry.";}
+    finally{save.disabled=false;}
+  };
+  edit.append(save);
+  card.append(edit);
+}
+
 async function showReadyMades() {
   const { ready_mades: records } = await api("ready_mades");
   $("ready-list").replaceChildren();
@@ -642,7 +758,7 @@ async function showReadyMades() {
       element("h3", (record.item_code || "Stock code pending") + " · " + record.name),
       pill(record.status),
     );
-    if (test) card.append(element("p", "TEST RECORD: not real stock or a customer sale.", "alert"));
+    if (test) card.append(element("p", "Historical pilot item", "muted"));
     card.append(details([
       ["Stock code", record.item_code],
       ["Colour", record.colour],
@@ -652,6 +768,7 @@ async function showReadyMades() {
       ["Reservation reference", record.reservation_reference],
       ["Airtable ID", record.airtable_record_id],
     ]));
+    if(showroomOrdersEnabled && !test) readyPhotoPanel(card,record);
     if (record.status === "Sold") {
       card.append(element("p", "Sold items are locked. Corrections require a separate authorized process.", "muted"));
       $("ready-list").append(card);
@@ -1313,6 +1430,9 @@ async function showWorkflowStatus() {
       element("p", "No business actions recorded yet.", "muted"),
     );
 }
+const readyCreatePhotos=readyPhotoPicker($("ready-create-photos"));
+let readyCreateRequest=crypto.randomUUID();
+let savedStock=null;
 $("ready-form").onsubmit = async (e) => {
   e.preventDefault();
   const submit = e.currentTarget.querySelector("[type=submit]");
@@ -1325,18 +1445,18 @@ $("ready-form").onsubmit = async (e) => {
       selling_price_kes: $("ready-price").value || null,
       status: "Available",
       date_added: $("ready-date-added").value || null,
-      pilot_test: $("ready-pilot-test").checked,
+      request_id:readyCreateRequest,
     };
-    if (!payload.pilot_test) {
-      $("status").textContent = "For this controlled pilot, check 'This is a test item'. Live stock creation can be enabled after the pilot passes.";
-      return;
-    }
-    const saved = await api("create_ready_made", payload);
+    if(readyCreatePhotos.busy){$("status").textContent="Wait for the previews to finish.";return;}
+    savedStock ??= await api("create_ready_made",payload);
+    await readyCreatePhotos.save(savedStock.id);
     e.target.reset();
-    $("status").textContent = "Created test stock " + saved.item_code + " in Supabase. No Airtable or Excel sync.";
+    $("status").textContent="Created stock item "+savedStock.item_code+".";
+    savedStock=null;
+    readyCreateRequest=crypto.randomUUID();
     await showReadyMades();
   } catch (e) {
-    $("status").textContent = e.message;
+    $("status").textContent = savedStock?"Stock item saved. "+e.message+" Submit again to retry the photos.":e.message;
   } finally {
     submit.disabled = false;
   }
@@ -1402,7 +1522,7 @@ function selectTab(tab) {
 
 for (const button of document.querySelectorAll("nav button"))
   button.onclick = () => selectTab(button.dataset.tab);
-const showroom = bindShowroom({ api, money, showLegacyOrders, isEnabled: () => showroomOrdersEnabled, financeEnabled: () => phase2FinanceEnabled });
+const showroom = bindShowroom({ api, money, showLegacyOrders, isEnabled: () => showroomOrdersEnabled, financeEnabled: () => showroomManualPaymentsEnabled });
 for (const id of ["all-attention", "open-conversations", "notifications"])
   $(id).onclick = () => selectTab("handoffs");
 $("nav-open").onclick = () =>

@@ -1,4 +1,4 @@
-import { acceptanceQuery, phase2, phase2FinanceEnabled, receiptDeliveryUpdate } from "./phase2.ts";
+import { acceptanceQuery, phase2, phase2FinanceEnabled, manualPaymentsEnabled, receiptDeliveryUpdate } from "./phase2.ts";
 import { showroom } from "./showroom.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 import postgres from "npm:postgres@3.4.7";
@@ -106,7 +106,7 @@ Deno.serve(async(req)=>{
     }
     if(req.method==="GET"&&action==="overview"){
       const x=await query("select (select count(*) from woodland.products)::int products,(select count(*) from woodland.leads)::int leads,(select count(*) from woodland.handoff_requests where request_status in ('pending','acknowledged'))::int handoffs");
-      return reply({...x[0],role:me.role,phase2_finance_enabled:phase2Enabled,showroom_orders_enabled:showroomOperationsEnabled && ["owner","manager"].includes(me.role)});
+      return reply({...x[0],role:me.role,phase2_finance_enabled:phase2Enabled,showroom_manual_payments_enabled:await manualPaymentsEnabled(BASE,query),showroom_orders_enabled:showroomOperationsEnabled && ["owner","manager"].includes(me.role)});
     }
     if(req.method==="GET"&&action==="handoffs"){
       const rows=await query("select h.id handoff_id,c.id conversation_id,l.customer_name,c.whatsapp_jid,c.control_state,h.reason,h.assigned_to,h.created_at from woodland.handoff_requests h join woodland.conversations c on c.id=h.conversation_id join woodland.leads l on l.id=c.lead_id where h.request_status in ('pending','acknowledged') order by h.created_at desc limit 60");
@@ -140,7 +140,7 @@ Deno.serve(async(req)=>{
       return reply({products:await cataloguePhotos(rows.slice(0,24)),page,has_more:rows.length>24,draft_count:Number(counts?.drafts??0)});
     }
     if(req.method==="GET"&&action==="ready_mades"){
-      const rows=await query("select id,item_code,airtable_record_id,name,colour,status,selling_price_kes,date_added,date_sold,reservation_reference,source,updated_at from woodland.ready_mades order by updated_at desc limit 100");
+      const rows=await query("select id,item_code,airtable_record_id,name,colour,status,selling_price_kes,date_added,date_sold,reservation_reference,source,updated_at,(select count(*)::int from woodland.ready_made_photos a where a.ready_made_id=r.id) photo_count from woodland.ready_mades r order by updated_at desc limit 100");
       return reply({ready_mades:rows});
     }
     if(req.method==="GET"&&action==="orders"){
@@ -474,6 +474,7 @@ Deno.serve(async(req)=>{
         return reply({ok:true,...rows[0],status:"draft",external_sync:"disabled"});
       }
       if(action==="create_ready_made"){
+        if(!["owner","manager"].includes(me.role))return reply({error:"Owner or Manager access required"},403);
         if(typeof b.name!=="string"||!b.name.trim()||b.name.length>180)return reply({error:"Enter a valid furniture name"},400);
         // New stock is always recorded as Available. Reservation and sale require a separate explicit action.
         if(b.status && b.status!=="Available")return reply({error:"Create the item as Available. Reserve or sell it from its individual stock card."},400);
@@ -483,7 +484,25 @@ Deno.serve(async(req)=>{
         const isPilot=b.pilot_test===true;
         if(isPilot&&me.role!=="owner"&&me.role!=="manager")return reply({error:"Only owner or manager can create pilot items"},403);
         const source=isPilot?"dashboard_pilot_test":"dashboard";
-        const x=await query("with created as (insert into woodland.ready_mades(name,colour,status,selling_price_kes,date_added,airtable_record_id,source) values($1,$2,'Available',$3,$4,null,$5) returning id,item_code,status) , audited as (insert into woodland.ready_made_status_audit(ready_made_id,old_status,new_status,changed_by,reason) select id,null,status,$6::uuid,'Stock item created' from created returning id) select created.id,created.item_code,created.status from created join audited on true",[b.name.trim(),String(b.colour||"").slice(0,100),price,added,source,me.id]);
+        const requestId=b.request_id??crypto.randomUUID();
+        if(typeof requestId!=="string"||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId))
+          return reply({error:"Invalid stock submission"},400);
+        const x=await query(`with created as (
+          insert into woodland.ready_mades(id,name,colour,status,selling_price_kes,date_added,airtable_record_id,source)
+          values($7,$1,$2,'Available',$3,$4,null,$5) on conflict(id) do nothing returning id,item_code,status
+        ), audited as (
+          insert into woodland.ready_made_status_audit(ready_made_id,old_status,new_status,changed_by,reason)
+          select id,null,status,$6::uuid,'Stock item created' from created returning ready_made_id
+        )
+        select created.id,created.item_code,created.status from created join audited on audited.ready_made_id=created.id`,
+          [b.name.trim(),String(b.colour||"").slice(0,100),price,added,source,me.id,requestId]);
+        if(!x.length){
+          const [existing]=await query(`select r.id,r.item_code,r.status from woodland.ready_mades r
+            where r.id=$1 and exists(select 1 from woodland.ready_made_status_audit a
+              where a.ready_made_id=r.id and a.changed_by=$2 and a.old_status is null and a.reason='Stock item created')`,[requestId,me.id]);
+          if(!existing)return reply({error:"Stock submission conflicts with another record"},409);
+          x.push(existing);
+        }
         return reply({ok:true,...x[0],pilot_test:isPilot,excel_sync:"held_until_approved"});
       }
       if(action==="update_ready_made"){
