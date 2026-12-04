@@ -12,13 +12,19 @@ const orderAmounts = `
   join woodland.verified_order_balances b on b.order_id=o.id
   cross join lateral (select case o.transport_agreement
     when 'client' then o.transport_amount_kes when 'shared' then round(o.transport_amount_kes / 2,2)
-    else 0::numeric end as customer_transport_kes) t
+    when 'free' then 0::numeric end as customer_transport_kes) t
+  cross join lateral (select coalesce(sum(amount_kes),0) as pending_payments_kes
+    from woodland.order_payments where order_id=o.id and verification_status='pending') payment
 `;
+const shortReference = String.raw`regexp_replace(o.external_order_id,'^(WDL-[0-9]{4}-)0+([0-9]{2,})$','\1\2')`;
+const confirmedTerms = "(o.confirmed_at is not null and o.quoted_total_kes is not null and t.customer_transport_kes is not null) as terms_confirmed";
+const payable = "o.quoted_total_kes+coalesce(t.customer_transport_kes,0)";
 const orderList = `
   select o.id,o.external_order_id,o.status,o.sales_type,o.created_at,o.delivery_date,
-    c.full_name as customer_name,coalesce(o.showroom_product,p.name) as product_name,
-    s.display_name as served_by_name,o.quoted_total_kes+t.customer_transport_kes as total_payable_kes,
-    o.quoted_total_kes+t.customer_transport_kes-b.verified_payments_kes as balance_kes,
+    c.full_name as customer_name,c.phone as customer_phone,coalesce(o.showroom_product,p.name) as product_name,
+    coalesce(ss.display_name,s.display_name) as served_by_name,o.quoted_total_kes,t.customer_transport_kes,
+    b.verified_payments_kes,payment.pending_payments_kes,${confirmedTerms},
+    ${payable} as total_payable_kes,${payable}-b.verified_payments_kes as balance_kes,
     o.fabric_code,o.fabric_source,o.fabric_quantity,f.display_name as fabric_assignee_name,
     o.updated_at::text as version,
     (select id from woodland.order_attachments a where a.order_id=o.id and a.kind='fabric'
@@ -27,6 +33,7 @@ const orderList = `
   left join woodland.customers c on c.id=o.customer_id
   left join woodland.products p on p.id=o.product_id
   left join woodland.staff_accounts s on s.id=o.served_by
+  left join woodland.showroom_staff ss on ss.code=o.showroom_staff_code
   left join woodland.staff_accounts f on f.id=o.fabric_assignee
 `;
 
@@ -43,7 +50,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
   if (req.method === "GET") {
     if (action === "showroom_orders") {
       const rows = await query(orderList + `
-        where ($1='' or strpos(lower(concat_ws(' ',o.external_order_id,c.full_name,c.phone,o.showroom_product,p.name)),lower($1))>0)
+        where ($1='' or strpos(lower(concat_ws(' ',o.external_order_id,${shortReference},c.full_name,c.phone,o.showroom_product,p.name)),lower($1))>0)
           and ($2='' or o.sales_type=$2)
           and case $3
             when 'fabric' then o.fabric_required and not o.fabric_bought and lower(o.status) not in ('cancelled','delivered')
@@ -72,17 +79,21 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
         order by name,id limit 25`,[needle]) });
     }
     if (action === "showroom_staff") {
-      return reply({ me:me.id, staff:await query("select id,display_name from woodland.staff_accounts where active order by display_name,id") });
+      const showroom_staff = await query("select code as id,display_name,staff_account_id=$1 as current from woodland.showroom_staff order by position",[me.id]);
+      const staff = await query("select id,display_name from woodland.staff_accounts where active order by display_name,id");
+      return reply({ me:me.id, staff, showroom_me:showroom_staff.find(person=>person.current)?.id, showroom_staff });
     }
     if (!idPattern.test(id)) return reply({error:"Select a valid record"},400);
     if (action === "showroom_order") {
       const [order] = await query(`
         select o.*,o.updated_at::text as version,c.full_name as customer_name,c.phone as customer_phone,
-          m.item_code,b.verified_payments_kes,t.customer_transport_kes,
-          o.quoted_total_kes+t.customer_transport_kes as total_payable_kes,
-          o.quoted_total_kes+t.customer_transport_kes-b.verified_payments_kes as balance_kes
+          m.item_code,b.verified_payments_kes,t.customer_transport_kes,payment.pending_payments_kes,
+          coalesce(ss.display_name,s.display_name) as served_by_name,${confirmedTerms},
+          ${payable} as total_payable_kes,${payable}-b.verified_payments_kes as balance_kes
         from woodland.orders o left join woodland.customers c on c.id=o.customer_id
         left join woodland.ready_mades m on m.id=o.ready_made_id
+        left join woodland.staff_accounts s on s.id=o.served_by
+        left join woodland.showroom_staff ss on ss.code=o.showroom_staff_code
         ${orderAmounts} where o.id=$1 and o.sales_type is not null`,[id]);
       if (!order) return reply({error:"Order not found"},404);
       const attachments = await query("select id,kind,original_name from woodland.order_attachments where order_id=$1 order by created_at,id",[id]);

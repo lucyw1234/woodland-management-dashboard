@@ -49,6 +49,62 @@ function status(value) {
   if (value === "confirmed") return "Received";
   return statuses[value?.toLowerCase()] || value;
 }
+
+function shortOrderReference(reference) {
+  return reference?.replace(/^(WDL-\d{4}-)0+(?=\d{2,}$)/, "$1");
+}
+function normalizedPhone(value="") {
+  const compact=String(value??"").trim().replace(/[\s().-]/g,"");
+  const international=compact.replace(/^00/,"+").replace(/^0([17]\d{8})$/,"+254$1").replace(/^254(?=[17]\d{8}$)/,"+254");
+  if (!/^\+[1-9]\d{7,14}$/.test(international)) return null;
+  if (international.startsWith("+254") && !/^\+254[1-9]\d{8}$/.test(international)) return null;
+  return international;
+}
+function contactActions() {
+  const actions=node("div");
+  actions.className="showroom-contact";
+  return {actions,update(value) {
+    const phone=normalizedPhone(value);
+    actions.replaceChildren();
+    actions.hidden=!phone;
+    if (!phone) return;
+    for (const [label,href] of [["Call","tel:"+phone],["WhatsApp","https://wa.me/"+phone.slice(1)],["SMS","sms:"+phone]]) {
+      const link=node("a",label);
+      link.href=href;
+      if(label==="WhatsApp"){link.target="_blank";link.rel="noopener noreferrer";}
+      actions.append(link);
+    }
+  }};
+}
+
+
+async function preparePhoto(file) {
+  const supported=["image/jpeg","image/png","image/webp"].includes(file.type);
+  if (!file.size || file.size>40*1024*1024) throw Error("Choose a photograph under 40 MB.");
+  if(supported && file.size<=4194304) return file;
+  const url=URL.createObjectURL(file);
+  try {
+    const image=new Image();
+    image.src=url;
+    await image.decode();
+    const scale=Math.min(1,2560/Math.max(image.naturalWidth,image.naturalHeight));
+    const canvas=node("canvas");
+    canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
+    canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+    const context=canvas.getContext("2d");
+    context.fillStyle="#fff";
+    context.fillRect(0,0,canvas.width,canvas.height);
+    context.drawImage(image,0,0,canvas.width,canvas.height);
+    for(const quality of [0.9,0.8]){
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",quality));
+      if(blob && blob.size<=4194304) return new File([blob],file.name.replace(/\.[^.]+$/,"")+".jpg",{type:blob.type});
+    }
+  } catch {
+    throw Error("This browser could not open the image. For HEIC, select a JPEG copy or use the camera’s Most Compatible setting.");
+  } finally {URL.revokeObjectURL(url);}
+  throw Error("This photograph is too large. Choose a smaller copy.");
+}
+
 let fieldCount=0;
 function field(parent,label,name,value,attributes={}) {
   const wrap=node("div");
@@ -86,6 +142,7 @@ function lookup(parent,label,name,initial,search,format) {
   const input=field(shell,"Search "+label.toLowerCase(),"",null,{type:"search"});
   const select=field(shell,label,name,null,{choices:{},placeholder:"Choose a result"});
   let selected=initial;
+  let recordsById=new Map(initial ? [[initial.id,initial]] : []);
   let request=0;
   let timer;
   select.onchange=()=>{ selected=select.selectedOptions[0]?.value ? {id:select.value,label:select.selectedOptions[0].text} : null; };
@@ -94,6 +151,7 @@ function lookup(parent,label,name,initial,search,format) {
     try {
       const records=await search(input.value);
       if (serial!==request) return;
+      for (const item of records) recordsById.set(item.id,item);
       const choices=Object.fromEntries(records.map(item=>[item.id,format(item)]));
       if (selected) choices[selected.id]=selected.label;
       options(select,choices,"Choose a result");
@@ -108,7 +166,7 @@ function lookup(parent,label,name,initial,search,format) {
   }
   input.onfocus=load;
   input.oninput=()=>{ clearTimeout(timer); timer=setTimeout(load,250); };
-  return {select,shell};
+  return {select,shell,recordsById};
 }
 
 export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,financeEnabled=()=>false}) {
@@ -131,30 +189,66 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
   const say=(text)=>{message.textContent=text;};
   const errorText=(error)=>error.message || "Request could not be completed";
 
-  function photo(id,label,preview=false) {
-    const holder=node("span");
-    const control=button(label,async()=>{
-      control.disabled=true;
+
+  function photo(id,label) {
+    const holder=node("div");
+    const load=async()=>{
+      holder.replaceChildren(node("span","Loading photograph…"));
       try {
         const {url}=await get("showroom_photo",{id});
-        const link=node("a",label);
+        const image=node("img");
+        image.alt=label;
+        image.className="showroom-photo";
+        image.onerror=()=>holder.replaceChildren(button("Retry "+label,()=>load()));
+        const link=node("a");
         link.href=url;
-        link.target="_blank";
-        link.rel="noopener";
-        if (preview) {
-          const image=node("img");
-          image.src=url;
-          image.alt="Fabric photograph";
-          image.className="showroom-photo";
-          link.replaceChildren(image);
-        }
-        holder.replaceChildren(link,button("Refresh photo",()=>{ holder.replaceChildren(control); control.click(); }));
-      } catch (error) {
-        holder.append(node("small",errorText(error)));
-      } finally {control.disabled=false;}
-    });
-    holder.append(control);
+        link.append(image);
+        link.onclick=async event=>{
+          event.preventDefault();
+          const viewer=node("dialog");
+          viewer.className="showroom-photo-viewer";
+          const full=node("img");
+          full.alt=label;
+          const show=async()=>{
+            full.removeAttribute("src");
+            viewer.replaceChildren(button("Close photo",()=>viewer.close()),node("p","Loading photograph…"));
+            try {
+              const fresh=await get("showroom_photo",{id});
+              full.onerror=()=>viewer.replaceChildren(button("Close photo",()=>viewer.close()),button("Retry photo",show));
+              full.src=fresh.url;
+              viewer.replaceChildren(button("Close photo",()=>viewer.close()),full);
+            } catch {
+              viewer.replaceChildren(button("Close photo",()=>viewer.close()),button("Retry photo",show));
+            }
+          };
+          viewer.onclose=()=>viewer.remove();
+          document.body.append(viewer);
+          viewer.showModal();
+          await show();
+        };
+        image.src=url;
+        holder.replaceChildren(link);
+      } catch {
+        holder.replaceChildren(button("Retry "+label,()=>load()));
+      }
+    };
+    void load();
     return holder;
+  }
+
+  function financialSummary(order) {
+    const summary=node("dl");
+    summary.className="showroom-financial-summary";
+    const qualifier=order.terms_confirmed ? "" : " (estimated)";
+    for(const [label,value] of [
+      ["Order amount"+qualifier,order.quoted_total_kes],
+      ["Transport"+qualifier,order.customer_transport_kes],
+      ["Total payable"+qualifier,order.total_payable_kes],
+      ["Amount paid (verified)",order.verified_payments_kes],
+      ["Pending verification",order.pending_payments_kes],
+      ["Remaining balance"+qualifier,order.balance_kes]
+    ]) summary.append(node("dt",label),node("dd",money(value,"—")));
+    return summary;
   }
   async function refresh() {
     const serial=++listRequest;
@@ -185,9 +279,14 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
             catch(error){results.prepend(node("p",errorText(error)));}
           })])));
       else results.replaceChildren(table(
-        ["Order","Customer","Sales type","Product","Quoted total","Outstanding balance","Status","Expected delivery","Served by"],
-        rows.map(r=>[orderButton(r),r.customer_name,types[r.sales_type],r.product_name,money(r.total_payable_kes,"—"),
-          money(r.balance_kes,"—"),status(r.status),nairobi(r.delivery_date),r.served_by_name])));
+        ["Order","Customer","Product","Payment summary","Status","Expected delivery","Served by"],
+        rows.map(r=>{
+          const customer=node("div");
+          const contact=contactActions();
+          contact.update(r.customer_phone);
+          customer.append(node("span",r.customer_name),contact.actions);
+          return [orderButton(r),customer,r.product_name,financialSummary(r),status(r.status),nairobi(r.delivery_date),r.served_by_name];
+        })));
       byId("showroom-pagination").hidden=!page&&!data.more;
       byId("showroom-page").textContent="Page "+(page+1);
       byId("showroom-prev").disabled=page===0;
@@ -197,7 +296,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     }
   }
   function orderButton(row) {
-    return button(row.external_order_id || "Order "+row.id.slice(0,8),async()=>{
+    return button(shortOrderReference(row.external_order_id) || "Order "+row.id.slice(0,8),async()=>{
       if (!row.sales_type) {
         try {await showLegacyOrders(row.id);byId("showroom-legacy").scrollIntoView({block:"nearest"});}
         catch(error){results.prepend(node("p",errorText(error)));}
@@ -244,17 +343,19 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     const id=order.id || (enabled ? crypto.randomUUID() : null);
     const locked=Boolean(order.id && order.status!=="draft");
     const closed=locked;
-    const staffOptions=Object.fromEntries(staff.staff.map(person=>[person.id,person.display_name]));
+    const staffOptions=Object.fromEntries(staff.showroom_staff.map(person=>[person.id,person.display_name]));
+    const fabricStaff=Object.fromEntries(staff.staff.map(person=>[person.id,person.display_name]));
     const specs=order.customer_specifications || {};
-    byId("showroom-dialog-title").textContent=order.external_order_id || types[type];
+    byId("showroom-dialog-title").textContent=shortOrderReference(order.external_order_id) || types[type];
     editor.replaceChildren();
     if (order.id) editor.append(node("p",types[type]+" · "+status(order.status)+" · Created "+nairobi(order.created_at,true)));
+    if(order.id) editor.append(financialSummary(order));
     const form=node("form");
     editor.append(form);
 
     const customer=group(form,"Customer");
     const existing=lookup(customer,"Saved customer","customer_id",order.customer_id ?
-      {id:order.customer_id,label:[order.customer_name,order.customer_phone].filter(Boolean).join(" · ")}:null,
+      {id:order.customer_id,phone:order.customer_phone,label:[order.customer_name,order.customer_phone].filter(Boolean).join(" · ")}:null,
       async q=>(await get("showroom_customers",{q})).customers,
       item=>[item.full_name,item.phone].filter(Boolean).join(" · "));
     const name=field(customer,"New customer name","customer_name",null,{maxLength:160});
@@ -266,12 +367,23 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         input.parentElement.hidden=Boolean(existing.select.value);
       }
     };
+    const contact=contactActions();
+    contact.actions.classList.add("showroom-wide");
+    customer.append(contact.actions);
+    const updateContact=()=>contact.update(existing.select.value ?
+      existing.recordsById.get(existing.select.value)?.phone : phone.value);
     existing.select.addEventListener("change",updateCustomer);
+    existing.select.addEventListener("change",updateContact);
+    phone.addEventListener("input",updateContact);
+    updateContact();
     updateCustomer();
     if(locked) existing.shell.hidden=true;
     if(locked) customer.prepend(node("p",[order.customer_name,order.customer_phone].filter(Boolean).join(" · ")));
     field(customer,"Platform source","platform_source",order.platform_source,{choices:sources,required:true});
-    field(customer,"Served by","served_by",order.served_by||staff.me,{choices:staffOptions,required:true});
+    field(customer,"Served by","showroom_staff_code",order.showroom_staff_code||(!order.id&&staff.showroom_me)||"",{
+      choices:staffOptions,required:!order.id||!order.served_by,
+      placeholder:order.served_by_name ? "Keep "+order.served_by_name : "Choose staff"
+    });
 
     const product=group(form,"Furniture");
     if(type==="ready_made"){
@@ -286,8 +398,8 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     if(type==="repair") field(product,"Repair details","repair_details",specs.repair_details,{required:true,minLength:5,maxLength:2000,textarea:true,wide:true});
     if(type!=="ready_made"){
       field(product,"Frame description","frame",specs.frame,{maxLength:1000});
-      field(product,"Stitching specifications","stitching",specs.stitching,{maxLength:1000});
-      field(product,"Colour","colour",specs.colour,{maxLength:120});
+      field(product,"Stitching specifications","stitching",specs.stitching,{maxLength:1000,textarea:true,rows:5,wide:true});
+ 
       const measurement=field(product,"Measurement type","measurement_type",specs.measurement_type||"standard",{choices:{standard:"Standard",custom:"Custom"},required:true});
       const dimensions=field(product,"Custom dimensions","dimensions",specs.dimensions,{maxLength:160});
       const units=field(product,"Units","units",specs.units,{choices:{cm:"cm",mm:"mm",m:"m",in:"in",ft:"ft"}});
@@ -300,16 +412,17 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       };
       measurement.onchange();
     }
-    field(product,"Extras and special instructions","extras",specs.extras,{maxLength:2000,textarea:true,wide:true});
+    field(product,"Extras","extras",specs.extras,{maxLength:2000,textarea:true,rows:2,wide:true});
 
     const fabric=group(form,"Fabric procurement");
+    field(fabric,"Colour","colour",specs.colour,{maxLength:120});
     const fabricRequired=field(fabric,"Fabric required","fabric_required",order.fabric_required,{type:"checkbox",wide:true});
     const fabricFields=[
       field(fabric,"Fabric bought","fabric_bought",order.fabric_bought,{type:"checkbox",wide:true}),
       field(fabric,"Fabric code","fabric_code",order.fabric_code,{maxLength:120}),
       field(fabric,"Supplier or source","fabric_source",order.fabric_source,{maxLength:180}),
-      field(fabric,"Required quantity and units","fabric_quantity",order.fabric_quantity,{maxLength:100}),
-      field(fabric,"Responsible staff","fabric_assignee",order.fabric_assignee,{choices:staffOptions,placeholder:"Unassigned"})
+ 
+      field(fabric,"Responsible staff","fabric_assignee",order.fabric_assignee,{choices:fabricStaff,placeholder:"Unassigned"})
     ];
 
     const pricing=group(form,"Pricing and transport");
@@ -332,22 +445,81 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     scheduled.oninput();
     if(order.delivery_date) delivery.append(node("p","Expected "+nairobi(order.delivery_date,Boolean(order.scheduled_delivery_time))+(order.delivery_override_reason?" · "+order.delivery_override_reason:"")));
 
+
     const media=group(form,"Photos");
-    media.append(node("p","Choose JPG, PNG or WebP photos up to 4 MB each. Export HEIC photos as JPEG before uploading."));
     const files=new Map();
+    const fabricPhotoGroup=node("section");
     for(const [kind,label] of [["inspiration","Inspiration photos"],["repair","Repair photos"],["fabric","Fabric photos"]]){
       if(kind==="repair"&&type!=="repair")continue;
-      const upload=field(media,label,"",null,{type:"file",multiple:true,accept:"image/jpeg,image/png,image/webp",wide:true});
-      files.set(kind,upload);
+      const section=kind==="fabric"?fabricPhotoGroup:node("section");
+      section.className="showroom-wide";
+      section.append(node("h4",label));
+      media.append(section);
+      const previews=node("div");
+      previews.className="showroom-gallery";
+      for(const attachment of detail.attachments || []){
+        if(attachment.kind===kind) previews.append(photo(attachment.id,label));
+      }
+      if(!closed && enabled){
+        const tools=node("div");
+        tools.className="showroom-actions";
+        const error=node("p");
+        error.setAttribute("role","status");
+        const selected=[];
+        files.set(kind,selected);
+
+        for(const capture of [true,false]){
+          const input=node("input");
+          input.type="file";
+          input.accept="image/*";
+          input.hidden=true;
+          input.multiple=!capture;
+          if(capture) input.setAttribute("capture","environment");
+          input.onchange=async()=>{
+            const pending=Array.from(input.files);
+            input.value="";
+            error.textContent="";
+            form.dataset.preparing=String(Number(form.dataset.preparing||0)+1);
+
+            for(const original of pending){
+              try {
+                const file=await preparePhoto(original);
+                const preview=node("div");
+                const image=node("img");
+                const url=URL.createObjectURL(file);
+                image.onload=image.onerror=()=>URL.revokeObjectURL(url);
+                image.alt="Selected "+label.toLowerCase();
+                image.className="showroom-photo";
+                image.src=url;
+                selected.push(file);
+                preview.append(image,button("Remove",()=>{
+                  selected.splice(selected.indexOf(file),1);
+                  preview.remove();
+                }));
+                previews.append(preview);
+              } catch(errorDetail){error.textContent=errorText(errorDetail);}
+            }
+            form.dataset.preparing=String(Number(form.dataset.preparing)-1);
+
+          };
+          tools.append(input,button(capture?"Take Photo":"Upload Photos",()=>{
+            try {input.click();}
+            catch {error.textContent="Camera unavailable. Use Upload Photos to choose a saved photo.";}
+          }));
+        }
+        section.append(tools,error);
+      }
+      section.append(previews);
     }
     fabricRequired.onchange=()=>{
-      for(const input of [...fabricFields,files.get("fabric")]){
-        input.disabled=!fabricRequired.checked || closed || (!enabled && input.type==="file");
+      for(const input of fabricFields){
+        input.disabled=!fabricRequired.checked || closed;
         input.parentElement.hidden=!fabricRequired.checked;
       }
+      fabricPhotoGroup.hidden=!fabricRequired.checked && !(detail.attachments || []).some(item=>item.kind==="fabric");
     };
     fabricRequired.onchange();
-    for(const attachment of detail.attachments || [])media.append(photo(attachment.id,attachment.original_name,attachment.kind==="fabric"));
+
 
     const controls=node("div");
     controls.className="showroom-actions";
@@ -361,7 +533,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       save.disabled=!enabled;
     }
     if (!enabled) {
-      for (const input of form.querySelectorAll('input[type="search"], input[type="file"], select[name="customer_id"], select[name="ready_made_id"], select[name="served_by"], select[name="fabric_assignee"]')) {
+      for (const input of form.querySelectorAll('input[type="search"], input[type="file"], select[name="customer_id"], select[name="ready_made_id"], select[name="showroom_staff_code"], select[name="fabric_assignee"]')) {
         input.disabled=true;
       }
     }
@@ -373,6 +545,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       if(!enabled || busy)return;
       const data=Object.fromEntries(new FormData(form));
       delete data[""];
+      if(!data.showroom_staff_code) delete data.showroom_staff_code;
       for(const key of Object.keys(data)) data[key]=data[key].trim()||null;
       const specification={...specs};
       for(const key of ["frame","stitching","colour","repair_details","measurement_type","dimensions","units","extras"]){
@@ -380,15 +553,11 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         else delete specification[key];
         delete data[key];
       }
-      const photos=[...files].flatMap(([kind,input])=>input.disabled?[]:[...input.files].map(file=>({kind,file})));
-      if(photos.some(({file})=>/\.hei[cf]$/i.test(file.name))){
-        say("Export HEIC photos as JPEG, then select them again.");return;
-      }
-      if(photos.some(({file})=>!["image/jpeg","image/png","image/webp"].includes(file.type)||!file.size||file.size>4194304)){
-        say("Choose JPG, PNG or WebP photos up to 4 MB each.");return;
-      }
+      if(Number(form.dataset.preparing)>0){say("Wait for the photograph previews to finish.");return;}
+      const photos=[...files].flatMap(([kind,items])=>kind==="fabric"&&!fabricRequired.checked?[]:
+        items.map(file=>({kind,file})));
       for(const key of ["production_ready","fabric_required","fabric_bought"])data[key]=Boolean(data[key]);
-      if(!data.fabric_required)for(const key of ["fabric_code","fabric_source","fabric_quantity","fabric_assignee"])data[key]=null;
+      if(!data.fabric_required)for(const key of ["fabric_code","fabric_source","fabric_assignee"])data[key]=null;
       if(locked){delete data.customer_id;delete data.ready_made_id;}
       await run(async()=>{
         const details={...data,id,sales_type:type,customer_specifications:specification};
@@ -398,6 +567,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
             operation:order.id||savedRecord?"edit":"create",version:savedRecord?.version||order.version});
           lastSavedDetails=serialized;
           if(savedRecord.customer_id && !details.customer_id){
+            existing.recordsById.set(savedRecord.customer_id,{phone:phone.value});
             existing.select.add(new Option([name.value,phone.value].join(" · "),savedRecord.customer_id));
             existing.select.value=savedRecord.customer_id;
             existing.select.dispatchEvent(new Event("change"));
@@ -417,24 +587,16 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
           formData.append("kind",kind);
           formData.append("photo",file);
           try {await api("showroom_upload&"+new URLSearchParams({id}),formData);}
-          catch(error){throw Error("Order "+savedRecord.number+" saved. "+file.name+" upload failed. Save again to retry. "+errorText(error));}
+          catch(error){throw Error("Order "+shortOrderReference(savedRecord.number)+" saved. "+file.name+" upload failed. Save again to retry. "+errorText(error));}
         }
         await openOrder(id);
-        say("Order "+savedRecord.number+" saved.");
+        say("Order "+shortOrderReference(savedRecord.number)+" saved.");
         await refresh();
       });
     };
 
     if(order.id && financeEnabled()) void showFinance(order);
 
-    if(order.id){
-      const payments=group(form,"Verified payments");
-      payments.append(node("p","Verified "+money(order.verified_payments_kes,"—")+" · Balance "+money(order.balance_kes,"—")));
-      if (order.total_payable_kes != null) {
-        payments.append(node("p","Furniture "+money(order.quoted_total_kes)+" · Customer transport "+
-          money(order.customer_transport_kes)+" · Total payable "+money(order.total_payable_kes)));
-      }
-    }
   }
   async function openFinanceAcceptance() {
     const serial=++openRequest;
@@ -465,6 +627,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     const save=(action,id,data,message)=>run(async()=>{
       const result=await call(action,id,data);
       await reopen();
+      if(!acceptance) await refresh();
       say(typeof message==="function"?message(result):message);
     });
     try {
@@ -477,7 +640,8 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         }));
       }
       if (order.confirmed_at && !["draft","cancelled"].includes(order.status.toLowerCase())) {
-        const form=node("form");
+        if(order.id) editor.append(financialSummary(order));
+    const form=node("form");
         form.hidden=true;
         section.append(button("Record Payment",()=>{form.hidden=!form.hidden;}),form);
         const groupFields=group(form,"Record Payment");

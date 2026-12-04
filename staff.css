@@ -922,3 +922,18 @@ label {
 .product-search button { justify-self: start; }
 .product-pages { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: 1rem; }
 .product-pages.hide { display: none; }
+
+.showroom-contact,.showroom-gallery { display:flex; flex-wrap:wrap; gap:.5rem; }
+.showroom-contact[hidden] { display:none; }
+.showroom-contact a { display:inline-flex; align-items:center; min-height:44px; padding:0 .65rem; }
+.showroom-gallery .showroom-photo { width:clamp(88px,24vw,144px); height:104px; object-fit:contain; }
+.showroom-photo-viewer { max-width:95vw; max-height:95dvh; }
+.showroom-photo-viewer img { display:block; max-width:84vw; max-height:78dvh; object-fit:contain; }
+#showroom-editor textarea { resize:vertical; }
+#showroom-editor .showroom-actions button { min-height:44px; }
+
+.showroom-financial-summary { display:grid; grid-template-columns:auto auto; gap:.25rem .75rem; margin:.5rem 0 1rem; }
+.showroom-financial-summary dd { margin:0; white-space:nowrap; text-align:right; }
+
+.showroom-actions input[type=file][hidden] { display:none; }
+.showroom-table .showroom-financial-summary { margin:0; }
