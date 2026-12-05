@@ -26,7 +26,7 @@ const displayStatus = "case when lower(o.status) in ('cancelled','delivered') th
 const orderList = `
   select o.id,o.external_order_id,o.status,${displayStatus} as display_status,o.sales_type,o.created_at,o.delivery_date,
     o.operational_status,o.frame_work_status,o.fabrication_status,o.payment_arrangement,o.instalment_period,o.next_instalment_date,
-    o.transport_agreement,o.handover_method,o.scheduled_delivery_time,o.customer_specifications->>'colour' as colour,o.customer_specifications->>'frame' as frame,
+    o.transport_agreement,o.customer_specifications->>'direct_transport' as direct_transport,o.handover_method,o.scheduled_delivery_time,o.customer_specifications->>'colour' as colour,o.customer_specifications->>'frame' as frame,
     c.full_name as customer_name,c.phone as customer_phone,coalesce(o.showroom_product,p.name) as product_name,
     coalesce(ss.display_name,s.display_name) as served_by_name,o.quoted_total_kes,t.customer_transport_kes,
     b.verified_payments_kes,payment.pending_payments_kes,${confirmedTerms},
@@ -105,7 +105,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
     }
     if (action === "showroom_order") {
       const [order] = await query(`
-        select o.*,o.updated_at::text as version,c.full_name as customer_name,c.phone as customer_phone,
+        select o.*,exists(select 1 from woodland.order_payments p where p.id=o.initial_payment_id and p.order_id=o.id) as initial_payment_recorded,o.updated_at::text as version,c.full_name as customer_name,c.phone as customer_phone,
           m.item_code,b.verified_payments_kes,t.customer_transport_kes,payment.pending_payments_kes,
           coalesce(ss.display_name,s.display_name) as served_by_name,${confirmedTerms},
           ${payable} as total_payable_kes,${payable}-b.verified_payments_kes as balance_kes
@@ -134,7 +134,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
     try { payload=JSON.parse(raw); } catch { return reply({error:"Invalid order data"},400); }
     if (!payload || !idPattern.test(payload.id)) return reply({error:"Invalid order ID"},400);
     try {
-      const [row]=await query("select woodland.save_showroom_order($1,$2::text::jsonb) as result",[me.id,raw]);
+      const [row]=await query("select woodland.save_showroom_order_with_payment($1,$2::text::jsonb) as result",[me.id,raw]);
       return reply(row.result);
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code==="P0001") return reply({error:error.message},409);

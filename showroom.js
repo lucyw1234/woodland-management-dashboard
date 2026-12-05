@@ -21,7 +21,7 @@ function options(select,values,first) {
   select.replaceChildren(new Option(first,""));
   for (const [key,label] of Object.entries(values)) select.add(new Option(label,key));
 }
-function table(headers,rows) {
+function table(headers,rows,numeric=[]) {
   const wrapper = node("div");
   wrapper.className = "showroom-scroll";
   wrapper.tabIndex = 0;
@@ -30,15 +30,20 @@ function table(headers,rows) {
   const list = node("table");
   list.className = "showroom-table";
   const headings = list.createTHead().insertRow();
-  for (const label of headers) {
+  for (const [index,label] of headers.entries()) {
     const cell = node("th",label);
     cell.scope = "col";
+    if(numeric.includes(index)) cell.className="showroom-money";
     headings.append(cell);
   }
   const body = list.createTBody();
   for (const row of rows) {
     const line = body.insertRow();
-    for (const value of row) line.insertCell().append(value instanceof Node ? value : String(value ?? "—"));
+    for (const [index,value] of row.entries()) {
+      const cell=line.insertCell();
+      if(numeric.includes(index)) cell.className="showroom-money";
+      cell.append(value instanceof Node ? value : String(value ?? "—"));
+    }
   }
   wrapper.append(list);
   return wrapper;
@@ -254,27 +259,18 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     ]) summary.append(node("dt",label),node("dd",money(value,"—")));
     return summary;
   }
-  function compactPayments(order) {
-    const summary=node("dl");
-    summary.className="showroom-compact-payments";
-    const formatter=new Intl.NumberFormat("en-KE",{maximumFractionDigits:2});
-    for(const [label,value] of [
-      ["Price",order.quoted_total_kes],["Transport",order.customer_transport_kes],
-      ["Total",order.total_payable_kes],["Paid",order.verified_payments_kes],
-      ["Balance",order.balance_kes],...(Number(order.pending_payments_kes)>0?
-        [["Pending Payment",order.pending_payments_kes]]:[])
-    ]){
-      const title=node("dt",label);
-      const amount=node("dd",value==null?"Not set":formatter.format(Number(value)));
-      if(label==="Balance"){title.className="showroom-balance";amount.className="showroom-balance";}
-      summary.append(title,amount);
+  const currency=new Intl.NumberFormat("en-KE",{maximumFractionDigits:2});
+  const financialColumns=["Total Sale Price (KES)","Amount Paid (KES)","Balance (KES)","Payment Status"];
+  function paymentColumns(order) {
+    const paid=Number(order.verified_payments_kes||0);
+    const balance=order.balance_kes;
+    const status=node("div",paid===0?"Unpaid":balance!=null&&Number(balance)<=0?"Paid":"Partial");
+    if(Number(order.pending_payments_kes)>0) {
+      const pending=node("small","Pending Verification");
+      pending.className="showroom-pending";
+      status.append(pending);
     }
-    if(!order.terms_confirmed){
-      const marker=node("div",order.status==="draft"?"Draft":"Unconfirmed");
-      marker.className="showroom-terms-label";
-      summary.append(marker);
-    }
-    return summary;
+    return [...[order.total_payable_kes,paid,balance].map(value=>value==null?"—":currency.format(Number(value))),status];
   }
   async function refresh() {
     const serial=++listRequest;
@@ -314,17 +310,17 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
           return [orderButton(r),r.product_name,r.frame,workLabels[r.frame_work_status],gallery];
         })));
       else if(view==="installments") results.replaceChildren(table(
-        ["Order and payment history","Customer","Furniture","Payment summary (KES)","Verified deposit","Payment progress","Agreed period","Next instalment"],
+        ["Order and payment history","Customer","Furniture",...financialColumns,"Verified deposit","Payment progress","Agreed period","Next instalment"],
         rows.map(r=>{
           const payable=Number(r.total_payable_kes);
           const paid=Number(r.verified_payments_kes);
           const progress=payable>0?Math.min(100,Math.round(100*paid/payable)):null;
           const progressLabel=progress===null?"—":progress===100&&r.terms_confirmed&&Number(r.balance_kes)===0?
             "100% · Fully paid":progress+"%";
-          return [orderButton(r),r.customer_name,r.product_name,compactPayments(r),money(r.verified_deposit_kes),progressLabel,r.instalment_period,r.next_instalment_date];
-        })));
+          return [orderButton(r),r.customer_name,r.product_name,...paymentColumns(r),money(r.verified_deposit_kes),progressLabel,r.instalment_period,r.next_instalment_date];
+        }),[3,4,5,7]));
       else results.replaceChildren(table(
-        ["Order","Customer","Product","Payment summary (KES)",view==="fabrication"?"Fabrication":"Status","Delivery arrangement","Expected delivery","Served by"],
+        ["Order","Customer","Product",...financialColumns,view==="fabrication"?"Fabrication":"Status","Delivery arrangement","Expected delivery","Served by"],
         rows.map(r=>{
           const customer=node("div");
           const contact=contactActions();
@@ -332,9 +328,9 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
           customer.append(node("span",r.customer_name),contact.actions);
           const stage=view==="fabrication"?workLabels[r.fabrication_status]:
             lifecycleLabels[r.display_status]||status(r.display_status||r.status);
-          return [orderButton(r),customer,r.product_name,compactPayments(r),stage,[r.handover_method==="collection"?"Showroom collection":r.handover_method==="delivery"?"Delivery":null,transport[r.transport_agreement]].filter(Boolean).join(" · "),
+          return [orderButton(r),customer,r.product_name,...paymentColumns(r),stage,[r.handover_method==="collection"?"Showroom collection":r.handover_method==="delivery"?"Delivery":null,r.direct_transport==="true"?"Customer pays carrier directly":transport[r.transport_agreement]].filter(Boolean).join(" · "),
             nairobi(r.delivery_date,Boolean(r.scheduled_delivery_time)),r.served_by_name];
-        })));
+        }),[3,4,5]));
       byId("showroom-pagination").hidden=!page&&!data.more;
       byId("showroom-page").textContent="Page "+(page+1);
       byId("showroom-prev").disabled=page===0;
@@ -413,7 +409,6 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     byId("showroom-dialog-title").textContent=shortOrderReference(order.external_order_id) || types[type];
     editor.replaceChildren();
     if (order.id) editor.append(node("p",types[type]+" · "+status(order.status)+" · Created "+nairobi(order.created_at,true)));
-    if(order.id) editor.append(financialSummary(order));
     const form=node("form");
     editor.append(form);
 
@@ -489,41 +484,65 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
  
     ];
 
-    const pricing=group(form,"Pricing and transport");
-    field(pricing,type==="repair"?"Agreed repair price (KES)":"Agreed sales price (KES)","quoted_total_kes",order.quoted_total_kes,{type:"number",min:0,max:9999999999.99,step:".01",disabled:locked});
+    const pricing=group(form,"Payment");
+    const stack=node("div");
+    stack.className="showroom-payment-fields showroom-wide";
+    pricing.append(stack);
+    const numeric={type:"number",min:0,max:9999999999.99,step:".01",wide:true};
+    const price=field(stack,"Agreed Sales Price (KES)","quoted_total_kes",order.quoted_total_kes,{...numeric,disabled:locked});
+    const savedPaid=Number(order.verified_payments_kes||0)+Number(order.pending_payments_kes||0);
+    const amountLocked=locked||Boolean(order.initial_payment_recorded)||savedPaid>0;
+    const amount=field(stack,"Amount Paid (KES)","initial_payment_kes",amountLocked?savedPaid:order.initial_payment_kes,
+      {...numeric,disabled:amountLocked});
+    const balance=field(stack,"Balance (KES)","",null,{readOnly:true,wide:true});
+    balance.setAttribute("aria-live","polite");
+    const indicator=node("small","Pending Verification");
+    indicator.className="showroom-pending";
+    stack.append(indicator);
+    const metadata=node("div");
+    metadata.className="showroom-fields showroom-wide";
+    pricing.append(metadata);
+    const method=field(metadata,"Payment method","initial_method",null,
+      {choices:{mpesa:"M-Pesa",cash:"Cash",bank_transfer:"Bank transfer",other:"Other approved method"}});
+    const reference=field(metadata,"Transaction reference","initial_reference",null,
+      {maxLength:120,pattern:"[A-Za-z0-9][A-Za-z0-9._/\\-]{2,119}"});
     const arrangement=field(pricing,"Payment arrangement","payment_arrangement",order.payment_arrangement||"full",
       {choices:{full:"Full Payment",installments:"Installments (Lipa Mdogo Mdogo)"},required:true,disabled:locked});
-    field(pricing,"Transport agreement","transport_agreement",order.transport_agreement,{choices:transport,disabled:locked,placeholder:"Choose an agreement"});
-    field(pricing,"Agreed transport amount (KES)","transport_amount_kes",order.transport_amount_kes,{type:"number",min:0,max:9999999999.99,step:".01",disabled:locked});
-    field(pricing,"Transport notes","transport_notes",order.transport_notes,{maxLength:1000,textarea:true,wide:true,disabled:locked});
-
     const period=field(pricing,"Agreed instalment period","instalment_period",order.instalment_period,{maxLength:120,disabled:locked});
     const next=field(pricing,"Next instalment date","next_instalment_date",order.next_instalment_date,{type:"date",disabled:locked});
     const updatePlan=()=>{for(const control of [period,next]) control.parentElement.hidden=arrangement.value!=="installments";};
     arrangement.addEventListener("change",updatePlan);
     updatePlan();
-    const preview=node("p");
-    preview.className="showroom-wide";
-    preview.setAttribute("aria-live","polite");
-    const deposit=field(pricing,"Initial Payment / Deposit (KES)","initial_payment_kes",order.initial_payment_kes,{type:"number",min:.01,max:9999999999.99,step:".01",disabled:locked});
-    const note=node("p",financeEnabled()?"The initial amount is saved with the order. Finalize terms, then record it in Payments and receipts.":"The initial amount is saved with the order. Ledger recording is currently disabled.");
-    note.className="showroom-wide";
-    pricing.append(note,preview);
-    const priced=()=> {
-      const value=form.elements.quoted_total_kes.value;
-      if(value===""){preview.textContent="Total payable appears after you enter a sales price.";return;}
-      const fee=form.elements.transport_amount_kes.valueAsNumber||0;
-      const agreement=form.elements.transport_agreement.value;
-      const amount=Math.round(Number(value)*100)+(agreement==="client"?Math.round(fee*100):agreement==="shared"?Math.round(fee*50):0);
-      const paid=Math.round(Number(order.verified_payments_kes||0)*100);
-      const entered=locked?0:Math.round((deposit.valueAsNumber||0)*100);
-      const balance=amount-paid;
-      deposit.setCustomValidity(entered>Math.max(0,balance)?"Deposit exceeds the remaining balance.":"");
-      preview.textContent="Total payable "+money(amount/100)+" · Verified paid "+money(paid/100)+" · Remaining "+money(balance/100)+
-        (entered?" · Projected after deposit "+money((balance-entered)/100):"");
+
+    const transportFields=group(form,"Transport");
+    const agreement=field(transportFields,"Transport agreement","transport_agreement",
+      specs.direct_transport?"direct":order.transport_agreement||"free",
+      {choices:{free:"Free delivery",client:"Customer pays Woodland",shared:"Customer pays Woodland 50%",direct:"Customer pays carrier directly"},disabled:locked});
+    const fee=field(transportFields,"Agreed transport amount (KES)","transport_amount_kes",order.transport_amount_kes,{...numeric,wide:false,disabled:locked});
+    field(transportFields,"Transport notes","transport_notes",order.transport_notes,{maxLength:1000,textarea:true,wide:true,disabled:locked});
+
+    const cents=value=>Math.round(value*100);
+    const updatePayment=()=>{
+      const entered=amountLocked?savedPaid:(amount.valueAsNumber||0);
+      const pending=Number(order.pending_payments_kes||0)>0 || (!amountLocked&&entered>0);
+      indicator.hidden=!pending;
+      metadata.hidden=amountLocked||entered<=0;
+      method.disabled=reference.disabled=metadata.hidden;
+      method.required=!metadata.hidden;
+      reference.required=!metadata.hidden&&Boolean(method.value)&&method.value!=="cash";
+      fee.required=["client","shared"].includes(agreement.value);
+      const transportFee=cents(fee.valueAsNumber||0);
+      const due=cents(price.valueAsNumber||0)+(agreement.value==="client"?transportFee:
+        agreement.value==="shared"?Math.round(transportFee/2):0);
+      const outstanding=due-cents(entered);
+      amount.setCustomValidity(entered>0&&(!financeEnabled()||!price.valueAsNumber||outstanding<0)?
+        (!financeEnabled()?"Payment recording is disabled.":"Enter an agreed price and a payment within the total payable."):"");
+      price.setCustomValidity(!locked&&amountLocked&&outstanding<0?"Total payable cannot be below payments already recorded.":"");
+      balance.value=price.value===""?"":currency.format(outstanding/100);
     };
-    pricing.addEventListener("input",priced);
-    priced();
+    pricing.addEventListener("input",updatePayment);
+    transportFields.addEventListener("input",updatePayment);
+    updatePayment();
 
     const delivery=group(form,type==="custom"?"Production and delivery":"Delivery");
     if(type==="custom"){
@@ -669,6 +688,10 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       if(!data.showroom_staff_code) delete data.showroom_staff_code;
       for(const key of Object.keys(data)) data[key]=data[key].trim()||null;
       const specification={...specs};
+      if(data.transport_agreement==="direct"){
+        specification.direct_transport=true;
+        data.transport_agreement="free";
+      } else if(!locked) delete specification.direct_transport;
       for(const key of ["frame","stitching","colour","repair_details","measurement_type","dimensions","units","extras"]){
         if(!form.elements.namedItem(key)) continue;
         if(data[key])specification[key]=data[key];
@@ -743,6 +766,11 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
   async function showFinance(order,acceptance=false) {
     const section=node("section");
     section.append(node("h3","Payments and receipts"));
+    if(!acceptance) {
+      const details=node("details");
+      details.append(node("summary","Financial breakdown"),financialSummary(order));
+      section.append(details);
+    }
     editor.append(section);
     const call=(action,id,data)=>api((acceptance?action.replace("phase2_","phase2_qa_"):action)+"&"+new URLSearchParams({id}),data);
     const reopen=()=>acceptance?openFinanceAcceptance():openOrder(order.id);
@@ -757,7 +785,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       const history=await call("phase2_history",order.id);
       if (!section.isConnected) return;
       if(!history.can_issue) section.append(node("p","Official receipts are currently disabled."));
-      if (!order.confirmed_at && order.status==="draft" && history.can_approve) {
+      if (!order.confirmed_at && order.status==="draft" && history.can_approve && !history.payments.some(p=>p.id===order.initial_payment_id && p.verification_status==="pending")) {
         section.append(button("Finalize agreed terms",()=>{
           if(confirm("Finalize the saved price and transport terms for "+order.external_order_id+"?"))
             return save("phase2_finalize_terms",order.id,{version:order.version},"Agreed terms finalized.");
@@ -801,9 +829,15 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       }
       for (const payment of history.payments) {
         const row=node("div");
-        row.append(node("p",[money(payment.amount_kes),payment.purpose,payment.payment_method,payment.verification_status].filter(Boolean).join(" · ")));
+        row.append(node("p",[money(payment.amount_kes),payment.purpose,payment.payment_method,payment.verification_status==="pending"?"Pending Verification":payment.verification_status].filter(Boolean).join(" · ")));
         if ((history.can_verify??history.can_approve) && payment.verification_status==="pending") {
           row.append(button("Verify payment",()=>{
+            if(!acceptance && payment.id===order.initial_payment_id){
+              const question=order.confirmed_at?"Confirm receipt of ":"Finalize agreed terms and confirm receipt of ";
+              if(confirm(question+money(payment.amount_kes)+"?")) return save("phase2_payment",order.id,
+                {operation:"verify",id:payment.id,reason:"Owner confirmed receipt of funds",review_confirmed:true,version:order.version},"Payment verified.");
+              return;
+            }
             const reason=prompt("Record how you confirmed the funds were received.");
             if (reason && confirm("Verify that Woodland received this payment?")) return save("phase2_payment",order.id,
               {operation:"verify",id:payment.id,reason,review_confirmed:true},"Payment verified.");

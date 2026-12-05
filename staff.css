@@ -958,3 +958,8 @@ label {
 .showroom-terms-label { grid-column:1 / -1; font-size:.75rem; margin-top:.1rem; }
 .showroom-table td:has(.showroom-compact-payments) { padding-block:.35rem; }
 .product-photo-retry[hidden] { display:none; }
+.showroom-payment-fields { display: grid; gap: .75rem; max-width: 30rem; }
+.showroom-fields [hidden], .showroom-pending[hidden] { display: none; }
+.showroom-payment-fields input[readonly] { background: var(--peach); font-weight: 700; }
+.showroom-pending { display: block; color: var(--muted); font-size: .78rem; white-space: nowrap; }
+.showroom-table .showroom-money { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }

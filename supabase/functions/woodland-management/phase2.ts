@@ -149,7 +149,9 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
         if(me.role!=="owner") return reply({error:"Owner verification required"},403);
         if(!acceptance && !(await manualPaymentVerificationEnabled(base,query))) return reply({error:"Production payment verification is disabled"},503);
       }
-      const [row]=await query("select woodland.phase2_payment($1,$2,$3::text::jsonb) result",[me.id,id,encoded]);
+      const statement = acceptance ? "select woodland.phase2_payment($1,$2,$3::text::jsonb) result"
+        : "select woodland.showroom_ledger_payment($1,$2,$3::text::jsonb) result";
+      const [row]=await query(statement,[me.id,id,encoded]);
       return reply(row.result);
     }
     if (action==="phase2_finalize_terms") {
