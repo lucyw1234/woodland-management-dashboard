@@ -1,0 +1,35 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Woodland responsive scroll QA</title>
+<style>body{font:16px system-ui;background:#f7f1ea;margin:20px}iframe{display:block;border:2px solid #6e0f25;max-width:none}li{margin:5px} .pass{color:green}.fail{color:#a00}</style>
+<h1>Woodland order scroll regression test</h1><p>Private synthetic data. Real dashboard layout and Orders renderer.</p><ul id="results"></ul><div id="frames"></div>
+<script type="module">
+const results=document.querySelector("#results");
+const frames=document.querySelector("#frames");
+const delay=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+function report(s,ok) {const li=document.createElement("li");li.className=ok?"pass":"fail";li.textContent=(ok?"PASS: ":"FAIL: ")+s;results.append(li);if(!ok)failures++;}
+let failures=0;
+for (const width of [320,390,768,1366]) {
+ const frame=document.createElement("iframe");frame.width=width;frame.height=740;frame.title=width+" pixel viewport";
+ const loaded=new Promise(resolve=>frame.onload=resolve);frame.src="./qa-scroll-mobile.html";frames.append(frame);await loaded;
+ const d=frame.contentDocument,w=frame.contentWindow;
+ for(let n=0;n<100&&!d.documentElement.dataset.qaReady;n++)await delay();
+ await delay();
+ const shell=d.querySelector(".showroom-table-shell"),nav=d.querySelector(".showroom-scroll-nav"),scroller=d.querySelector(".showroom-scroll"), slider=nav?.querySelector("input"),[left,right]=nav?.querySelectorAll("button")||[];
+ if(!shell||!slider){report(width+"px: table rendered",false);continue}
+ const max=scroller.scrollWidth-scroller.clientWidth;
+ report(width+"px: native table overflow and top control visible",max>0&&!nav.hidden&&nav.getBoundingClientRect().bottom<=scroller.getBoundingClientRect().top+1);
+ report(width+"px: no page-level horizontal overflow",d.documentElement.scrollWidth<=width+1);
+ right.click();await delay();report(width+"px: right arrow synchronizes bar",scroller.scrollLeft>0&&Number(slider.value)===Math.round(scroller.scrollLeft));
+ slider.value=String(max);slider.dispatchEvent(new w.Event("input"));await delay();
+ report(width+"px: drag reaches rightmost columns",Math.abs(scroller.scrollLeft-max)<=1&&right.disabled&&scroller.innerText.includes("Payment Status"));
+ left.click();await delay();report(width+"px: left arrow moves back",scroller.scrollLeft<max);
+ scroller.scrollLeft=max/2;await delay();report(width+"px: native table scrolling synchronizes bar",Math.abs(Number(slider.value)-Math.round(scroller.scrollLeft))<=1);
+ w.scrollTo(0,shell.offsetTop+300);await delay();
+ const sticky=nav.getBoundingClientRect();
+ report(width+"px: sticky control stays visible mid-table",sticky.top>=-1&&sticky.top<=3&&sticky.bottom<100);
+ w.scrollTo(0,shell.offsetTop+shell.offsetHeight+100);await delay();
+ report(width+"px: control stays within table bounds",nav.getBoundingClientRect().bottom<=shell.getBoundingClientRect().bottom+1);
+ w.scrollTo(0,shell.offsetTop+150);await delay();
+ report(width+"px: touch targets at least 44px",left.getBoundingClientRect().height>=44&&right.getBoundingClientRect().width>=44);
+}
+const summary=document.createElement("h2");summary.textContent=failures?failures+" checks failed":"ALL 32 RESPONSIVE CHECKS PASSED";summary.id="summary";results.before(summary);
+</script></html>

@@ -1,0 +1,833 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Woodland Management</title>
+    <link rel="stylesheet" href="staff.css" />
+  </head>
+  <body>
+    <main>
+      <section id="login" class="panel">
+        <img
+          class="login-logo"
+          src="woodland-logo.webp"
+          alt="Woodland Furnitures &amp; Interiors"
+        />
+        <h1>Staff sign in</h1>
+        <p class="muted">
+          Access is limited to authorised Woodland staff accounts.
+        </p>
+        <input id="email" aria-label="Email" type="email" placeholder="Email" />
+        <div style="display: flex; align-items: center; gap: 8px">
+          <input
+            id="password"
+            aria-label="Password"
+            type="password"
+            placeholder="Password"
+            autocomplete="current-password"
+            style="flex: 1"
+          /><button
+            id="toggle-password"
+            type="button"
+            aria-pressed="false"
+            aria-label="Show password"
+            style="white-space: nowrap"
+          >
+            Show
+          </button>
+        </div>
+        <button id="signin" class="primary">Sign in</button
+        ><button id="register" type="button">Create staff login</button
+        ><button id="forgot-password" type="button">Forgot password?</button>
+        <button id="signin-google" type="button">Continue with Google</button>
+        <p class="muted">
+          Use your approved staff email and create your own password (at least
+          12 characters). You may be asked to verify your email before signing
+          in.
+        </p>
+        <p id="authmsg" role="status"></p>
+        <section
+          id="recovery-panel"
+          class="hide"
+          style="
+            margin-top: 16px;
+            padding: 16px;
+            border: 1px solid #dbe3de;
+            border-radius: 10px;
+          "
+        >
+          <h3>Set a new password</h3>
+          <p class="muted">
+            Choose a new password of at least 12 characters after opening the
+            reset link sent to your email.
+          </p>
+          <input
+            id="new-password"
+            aria-label="New password"
+            type="password"
+            autocomplete="new-password"
+            placeholder="New password (12+ characters)"
+          /><button id="toggle-new-password" type="button">
+            Show new password</button
+          ><button id="save-new-password" type="button" class="primary">
+            Save new password
+          </button>
+          <p id="recovery-status" role="status"></p>
+        </section>
+      </section>
+      <section id="app" class="hide">
+        <template id="handoff-icon"
+          ><svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.65"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M3 7h17m-5-5 5 5-5 5M21 17H4m5-5-5 5 5 5" /></svg
+        ></template>
+        <div class="mobile-bar">
+          <button
+            type="button"
+            id="nav-open"
+            aria-expanded="false"
+            aria-controls="sidebar"
+          >
+            ☰ <span>Menu</span></button
+          ><span>Woodland Management</span>
+        </div>
+        <button
+          type="button"
+          id="nav-backdrop"
+          class="hide"
+          aria-label="Close navigation"
+        ></button>
+        <aside id="sidebar" class="sidebar">
+          <div class="brand">
+            <img
+              src="woodland-logo.webp"
+              alt="Woodland Furnitures &amp; Interiors"
+            />
+          </div>
+          <nav aria-label="Dashboard">
+            <button
+              type="button"
+              data-tab="overview"
+              class="on"
+              aria-current="page"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.65"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M3 10l9-7 9 7v11h-6v-7H9v7H3z" /></svg
+              ><span>Overview</span></button
+            ><button type="button" data-tab="handoffs">
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.65"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"
+                /></svg
+              ><span>Needs Attention</span
+              ><span class="badge hide" id="nav-count"></span></button
+            ><button type="button" data-tab="products">
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.65"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M3 7l9-4 9 4v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10" /></svg
+              ><span>Products</span></button
+            ><button type="button" data-tab="ready_mades">
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.65"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M4 12V8a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v4M3 20v-2m18 2v-2M3 18h18v-6h-4v3H7v-3H3z"
+                /></svg
+              ><span>Ready Mades</span></button
+            ><button type="button" data-tab="orders">
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.65"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M2 4h3l3 12h11l3-9H6M9 21h.01M18 21h.01" /></svg
+              ><span>Orders</span></button
+            ><button type="button" data-tab="customers_leads"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Customers & Leads</span></button
+            ><button type="button" data-tab="payments_receipts"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Payments & Receipts</span></button
+            ><button type="button" data-tab="production"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Production</span></button
+            ><button type="button" data-tab="fundi_management"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Fundi Management</span></button
+            ><button type="button" data-tab="deliveries"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Deliveries</span></button
+            ><button type="button" data-tab="materials_inventory"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Materials & Inventory</span></button
+            ><button type="button" data-tab="workflow_status">
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.65"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M12 6 5 18m7-12 7 12M5 18h14M10 4h4v4h-4zM3 16h4v4H3zm14 0h4v4h-4z"
+                /></svg
+              ><span>Workflow Status</span></button
+            ><button type="button" data-tab="settings">
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.65"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M12 3l2 3 4-1 1 4 3 3-3 2-1 5-4-1-2 3-2-3-4 1-1-5-3-2 3-3 1-4 4 1zM15 12a3 3 0 1 0-6 0 3 3 0 0 0 6 0z"
+                /></svg
+              ><span>Settings</span>
+            </button>
+          </nav>
+          <svg
+            class="sidebar-leaves"
+            aria-hidden="true"
+            viewBox="0 0 130 145"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="3"
+          >
+            <path
+              d="M84 145C79 118 79 85 110 52M80 129C71 103 50 88 19 87M82 111C73 88 64 67 52 51M79 119C46 122 34 101 12 87 40 84 64 90 79 119ZM82 94C56 84 50 66 49 45 68 56 79 70 82 94ZM90 76C85 51 97 26 113 11 119 39 109 61 90 76ZM87 115C93 93 107 74 128 67 123 91 108 108 87 115Z"
+            />
+          </svg>
+        </aside>
+        <div class="workspace">
+          <header class="hero">
+            <div class="hero-copy">
+              <p class="eyebrow">Welcome to</p>
+              <h1>Woodland Management</h1>
+              <p class="hero-subtitle">Internal operations dashboard</p>
+            </div>
+            <div class="toolbar">
+              <button
+                type="button"
+                class="icon-button"
+                id="notifications"
+                aria-label="Needs attention"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.65"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"
+                  /></svg
+                ><span id="notification-dot" class="hide"></span>
+              </button>
+              <details class="profile">
+                <summary aria-label="Staff profile">
+                  W <span aria-hidden="true">⌄</span>
+                </summary>
+                <div>
+                  <p id="profile-role">Staff</p>
+                  <button type="button" id="logout">Sign out</button>
+                </div>
+              </details>
+            </div>
+          </header>
+          <div class="workspace-content">
+            <section class="tab" id="overview" aria-label="Overview">
+              <div class="metrics">
+                <article class="metric sage">
+                  <span class="metric-icon"
+                    ><svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.65"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path
+                        d="M3 7l9-4 9 4v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10"
+                      /></svg
+                  ></span>
+                  <div>
+                    <h3>Products</h3>
+                    <strong id="pc">—</strong>
+                    <p>Catalogue items</p>
+                  </div>
+                  <span class="metric-decoration"
+                    ><svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.65"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path
+                        d="M4 12V8a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v4M3 20v-2m18 2v-2M3 18h18v-6h-4v3H7v-3H3z"
+                      /></svg
+                  ></span>
+                </article>
+                <article class="metric peach">
+                  <span class="metric-icon"
+                    ><svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.65"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M3 7h17m-5-5 5 5-5 5M21 17H4m5-5-5 5 5 5" /></svg
+                  ></span>
+                  <div>
+                    <h3>Open Handoffs</h3>
+                    <strong id="hc">—</strong>
+                    <p>Needs staff attention</p>
+                  </div>
+                  <span class="metric-decoration"
+                    ><svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.65"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path
+                        d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"
+                      /></svg
+                  ></span>
+                </article>
+                <article class="metric gold">
+                  <span class="metric-icon"
+                    ><svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.65"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M2 4h3l3 12h11l3-9H6M9 21h.01M18 21h.01" /></svg
+                  ></span>
+                  <div>
+                    <h3>Orders</h3>
+                    <strong id="oc">—</strong>
+                    <p id="orders-detail">Recorded in Supabase</p>
+                  </div>
+                  <span class="metric-decoration"
+                    ><svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.65"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M2 4h3l3 12h11l3-9H6M9 21h.01M18 21h.01" /></svg
+                  ></span>
+                </article>
+                <article class="metric rose">
+                  <span class="metric-icon"
+                    ><svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.65"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path
+                        d="M8 5H5v16h14V5h-3M9 3h6v5H9zm-1 11 3 3 5-5"
+                      /></svg
+                  ></span>
+                  <div>
+                    <h3>Pending Reviews</h3>
+                    <strong id="rc">—</strong>
+                    <p id="review-detail">Catalogue drafts</p>
+                  </div>
+                  <span class="metric-decoration"
+                    ><svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.65"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path
+                        d="M8 5H5v16h14V5h-3M9 3h6v5H9zm-1 11 3 3 5-5"
+                      /></svg
+                  ></span>
+                </article>
+              </div>
+              <div class="overview-columns">
+                <section class="panel overview-panel">
+                  <header class="panel-header">
+                    <span class="panel-icon gold"
+                      ><svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.65"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      >
+                        <path
+                          d="M10 4a2 2 0 0 1 4 0l8 14a2 2 0 0 1-2 3H4a2 2 0 0 1-2-3zm2 5v5m0 3h.01"
+                        /></svg
+                    ></span>
+                    <div>
+                      <h2>Needs Attention</h2>
+                      <p>Items that need your review, action, or follow-up.</p>
+                    </div>
+                    <button type="button" class="primary" id="all-attention">
+                      View All →
+                    </button>
+                  </header>
+                  <div id="attention-preview" class="preview-list">
+                    <p class="muted">Loading handoffs…</p>
+                  </div>
+                </section>
+                <section class="panel overview-panel">
+                  <header class="panel-header">
+                    <span class="panel-icon peach"
+                      ><svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.65"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      >
+                        <path
+                          d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"
+                        /></svg
+                    ></span>
+                    <div>
+                      <h2>Conversation &amp; Handoffs</h2>
+                      <p>Customer conversations that need staff attention.</p>
+                    </div>
+                  </header>
+                  <div
+                    class="segments"
+                    role="group"
+                    aria-label="Conversation status"
+                  >
+                    <button type="button" data-state="all" aria-pressed="true">
+                      Handoffs</button
+                    ><button
+                      type="button"
+                      data-state="active"
+                      aria-pressed="false"
+                    >
+                      Active</button
+                    ><button
+                      type="button"
+                      data-state="needs_human"
+                      aria-pressed="false"
+                    >
+                      Needs Human</button
+                    ><button
+                      type="button"
+                      data-state="human_handling"
+                      aria-pressed="false"
+                    >
+                      Human Handling</button
+                    ><button
+                      type="button"
+                      data-state="resolved"
+                      aria-pressed="false"
+                    >
+                      Resolved
+                    </button>
+                  </div>
+                  <div id="conversation-preview" class="preview-list">
+                    <p class="muted">Loading conversations…</p>
+                  </div>
+                  <button
+                    type="button"
+                    class="primary open-conversations"
+                    id="open-conversations"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.65"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path
+                        d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"
+                      />
+                    </svg>
+                    Open Conversations →
+                  </button>
+                </section>
+              </div>
+            </section>
+            <section class="panel tab hide" id="handoffs">
+              <h2>Needs Attention</h2>
+              <p class="alert">
+                AI replies are restricted to authorised pilot conversations.
+                Staff reply using Woodland’s business WhatsApp account.
+              </p>
+              <div class="grid handoff-grid">
+                <div id="handofflist"></div>
+                <div class="chat-detail">
+                  <h3 id="chatname" tabindex="-1">Select a customer</h3>
+                  <div id="messages"></div>
+                  <div id="replybox" class="hide">
+                    <p class="muted">
+                      Human takeover: reply to the customer using Woodland's
+                      connected WhatsApp phone. The AI stays paused until you
+                      resume it here.
+                    </p>
+                    <label for="handoff-notes"
+                      >Outcome or handoff notes (optional)</label
+                    ><textarea
+                      id="handoff-notes"
+                      maxlength="1000"
+                      placeholder="e.g. Discount discussed. Customer will visit Saturday."
+                    ></textarea
+                    ><button id="resume-ai" class="primary" type="button">
+                      Resume AI after handling
+                    </button>
+                    <p class="muted">
+                      Current customer-facing automation remains limited to
+                      approved pilot sessions. Resuming a chat does not bypass
+                      that restriction.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section class="panel tab hide" id="products">
+              <h2>Product catalogue</h2>
+              <div class="grid catalogue">
+                <div>
+                  <form id="product-search-form" class="product-search">
+                    <label for="product-search">Search products</label>
+                    <input id="product-search" type="search" maxlength="100" placeholder="Name, category or description" />
+                    <label for="product-category">Category</label>
+                    <select id="product-category"><option value="all">All categories</option></select>
+                    <label for="product-filter">Filter products</label>
+                    <select id="product-filter">
+                      <option value="all">All products</option>
+                      <option value="draft">Draft</option>
+                      <option value="approved">Approved</option>
+                      <option value="available">Available</option>
+                      <option value="sold">Sold stock</option>
+                      <option value="unverified">Unverified</option>
+                    </select>
+                    <button type="submit">Search</button>
+                  </form>
+                  <p id="product-counts" class="muted" role="status" aria-live="polite"></p>
+                  <div id="productlist"></div>
+                  <div class="product-pages hide" id="product-pages" role="navigation" aria-label="Product pages">
+                    <button type="button" id="product-prev">Previous</button>
+                    <span id="product-page-label" aria-live="polite"></span>
+                    <button type="button" id="product-next">Next</button>
+                  </div>
+                </div>
+                <form id="addproduct">
+                  <h3 id="product-form-title">Add draft product</h3>
+                  <input
+                    id="pname"
+                    aria-label="Product name"
+                    required
+                    placeholder="Product name"
+                  /><input
+                    id="pcategory"
+                    aria-label="Category"
+                    placeholder="Category"
+                  /><textarea
+                    id="pdescription"
+                    aria-label="Description"
+                    placeholder="Description"
+                  ></textarea
+                  ><input
+                    id="pprice"
+                    aria-label="Starting price in KES"
+                    type="number"
+                    min="0"
+                    step=".01"
+                    placeholder="Starting price KES (optional)"
+                  /><select id="pavail" aria-label="Availability">
+                    <option value="unverified">Not verified</option>
+                    <option value="available">Available</option>
+                    <option value="made_to_order">Made to order</option>
+                    <option value="unavailable">Unavailable</option></select
+                  ><div id="existing-product-photos" class="existing-product-photos hide" aria-live="polite"></div><label for="pphotos"
+                    >Add product photos (select files in multiple batches)</label
+                  ><input
+                    id="pphotos"
+                    type="file"
+                    accept="image/*"
+                    multiple
+                  /><p class="muted">Large photos will be resized when possible. If a photo fails, you can retry it without re-uploading the successful photos.</p>
+                  <div id="pending-product-photos" aria-live="polite"></div>
+                  <button type="submit" class="primary">
+                    Save product draft</button
+                  ><button type="button" id="cancel-product-edit" class="hide">
+                    Cancel edit
+                  </button>
+                  <p class="muted">
+                    Product stays invisible to AI until reviewed and approved.
+                  </p>
+                </form>
+              </div>
+            </section>
+            <section class="panel tab hide" id="ready_mades">
+              <h2>Ready-made furniture</h2>
+              <p class="muted">
+                Stock changes are saved in Supabase. Excel updates are held
+                pending verification and approval.
+              </p>
+              <div class="grid">
+                <div>
+                  <h3>Current stock</h3>
+                  <div id="ready-list"></div>
+                </div>
+                <form id="ready-form">
+                  <h3>Create Stock Item</h3>
+                  <p class="muted">New items start as Available. Give each physical piece its own stock code.</p>
+                  <label for="ready-name">Furniture name</label>
+                  <input id="ready-name" required maxlength="180" placeholder="Grey one-seater sofa" />
+                  <label for="ready-colour">Colour</label>
+                  <input id="ready-colour" maxlength="100" placeholder="Grey" />
+                  <label for="ready-price">Selling price (KES, optional)</label>
+                  <input id="ready-price" type="number" min="0" step=".01" />
+                  <label for="ready-date-added">Date added (optional)</label>
+                  <input id="ready-date-added" type="date" />
+                  <div id="ready-create-photos"></div>
+                  <button class="primary" type="submit">Create Stock Item</button>
+                </form>
+              </div>
+            </section>
+            <section class="panel tab hide" id="orders">
+              <div class="showroom-heading">
+                <h2>Orders</h2>
+                <button type="button" class="primary" id="showroom-new">New Order</button>
+              </div>
+              <div class="showroom-tabs" role="group" aria-label="Order views">
+                <button type="button" data-order-view="all" aria-pressed="true">All Orders</button>
+                <button type="button" data-order-view="fabric" aria-pressed="false">Fabrics to Be Bought</button>
+                <button type="button" data-order-view="frames" aria-pressed="false">Frames to Be Worked On</button>
+                <button type="button" data-order-view="production" aria-pressed="false">In Production</button>
+                <button type="button" data-order-view="fabrication" aria-pressed="false">In Fabrication</button>
+                <button type="button" data-order-view="ready" aria-pressed="false">Ready to Be Delivered</button>
+                <button type="button" data-order-view="installments" aria-pressed="false">Lipa Mdogo Mdogo</button>
+                <button type="button" data-order-view="delivered" aria-pressed="false">Delivered</button>
+              </div>
+              <div class="showroom-filters">
+                <label>Search <input type="search" id="showroom-search" placeholder="Order number, customer or product"></label>
+                <label id="showroom-type-label">Sales type <select id="showroom-type"></select></label>
+                <label id="showroom-status-label">Status <select id="showroom-status"></select></label>
+              </div>
+              <div id="showroom-results" aria-live="polite"></div>
+              <div class="showroom-pagination" id="showroom-pagination" hidden>
+                <button id="showroom-prev" type="button">Previous</button>
+                <span id="showroom-page"></span>
+                <button id="showroom-next" type="button">Next</button>
+              </div>
+              <dialog id="showroom-dialog" aria-labelledby="showroom-dialog-title">
+                <div class="showroom-heading">
+                  <h2 id="showroom-dialog-title">New Order</h2>
+                  <button type="button" id="showroom-close">Close</button>
+                </div>
+                <p id="showroom-message" role="status"></p>
+                <div id="showroom-editor"></div>
+              </dialog>
+              <details class="showroom-legacy" id="showroom-legacy">
+                <summary>Existing orders and balances</summary>
+              <p class="muted">This is the current live order workflow. Confirmation requires a saved customer, an agreed price above zero, and a product or detailed furniture requirements.</p>
+              <form id="order-draft-form" class="ops-form">
+                <h3 id="order-form-title">Create order draft</h3>
+                <label for="order-customer">Customer</label>
+                <select id="order-customer" required><option value="">Choose a saved customer</option></select>
+                <label for="order-product">Product (optional)</label>
+                <select id="order-product"><option value="">No product selected</option></select>
+                <label for="order-total">Proposed price in KES (optional, not verified)</label>
+                <input id="order-total" type="number" min="0" step=".01" placeholder="Not set"/>
+                <label for="order-specification">Furniture requirements and notes</label>
+                <textarea id="order-specification" maxlength="3000" rows="3" placeholder="Product, measurements, fabric, colour and any customer requirements"></textarea>
+                <div class="ops-form-buttons">
+                  <button type="submit" class="primary" id="save-order-draft">Save order draft</button>
+                  <button type="button" id="cancel-order-edit" class="hide">Cancel edit</button>
+                </div>
+              </form>
+              <h3>Saved orders</h3>
+              <div id="orders-list"></div>
+              </details>
+            </section>
+            <section class="panel tab hide" id="customers_leads">
+              <div class="ops-section-head"><h2>Customers & Leads</h2><span class="ops-section-label">Supabase live view</span></div>
+              <p class="muted">Manage showroom and direct customers in Supabase. Existing WhatsApp leads remain separate. No Airtable history has been imported.</p>
+              <form id="customer-form" class="ops-form">
+                <h3 id="customer-form-title">Add customer</h3>
+                <label for="customer-name">Customer name</label>
+                <input id="customer-name" required maxlength="180" minlength="2" />
+                <label for="customer-phone">Phone (optional)</label>
+                <input id="customer-phone" type="tel" maxlength="40" placeholder="+254..." />
+                <label for="customer-email">Email (optional)</label>
+                <input id="customer-email" type="email" maxlength="200" />
+                <label for="customer-notes">Notes (optional)</label>
+                <textarea id="customer-notes" maxlength="2000" rows="2"></textarea>
+                <div class="ops-form-buttons">
+                  <button type="submit" class="primary">Save customer</button>
+                  <button type="button" class="hide" id="cancel-customer-edit">Cancel edit</button>
+                </div>
+              </form>
+              <div class="ops-results" id="customers_leads-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
+            </section>
+            <section class="panel tab hide" id="payments_receipts">
+              <div class="ops-section-head"><h2>Payments &amp; Receipts</h2><span class="ops-section-label">Supabase payment ledger</span></div>
+              <div id="legacy-finance-instructions">
+              <p class="muted">Record reported payments against confirmed orders. Only the owner or Accounts can verify payment evidence, reject entries and request a receipt draft. Balances include only verified payments.</p>
+              <p class="alert ops-safety-note">Receipt generation, sending, refunds and Excel synchronization are not enabled here. Do not use real customer payment details for a test.</p>
+              </div>
+              <form id="payment-form" class="ops-form hide">
+                <h3>Record a pending payment</h3>
+                <label for="payment-order">Confirmed order</label>
+                <select id="payment-order" required><option value="">Select order</option></select>
+                <label for="payment-ref">Payment reference (must be unique)</label>
+                <input id="payment-ref" required minlength="5" maxlength="160" placeholder="M-Pesa code or verified bank reference"/>
+                <label for="payment-method">Payment method</label>
+                <select id="payment-method" required>
+                  <option value="">Select method</option><option>M-Pesa</option><option>Bank transfer</option><option>Cash</option><option>Card</option><option>Other</option>
+                </select>
+                <label for="payment-amount">Amount (KES)</label>
+                <input id="payment-amount" type="number" required min="0.01" step=".01"/>
+                <label for="payment-date">Payment date</label>
+                <input id="payment-date" type="date" required/>
+                <label for="payment-notes">Notes or evidence description (optional)</label>
+                <textarea id="payment-notes" maxlength="1000" rows="2"></textarea>
+                <button class="primary" type="submit">Submit as pending</button>
+              </form>
+              <section id="phase2-receipts" class="hide">
+                <h3>Issued showroom receipts</h3>
+                <form id="phase2-receipt-search">
+                  <label for="phase2-receipt-query">Receipt number, customer or order</label>
+                  <input type="search" id="phase2-receipt-query" maxlength="160">
+                  <button type="submit">Search receipts</button>
+                </form>
+                <div id="phase2-receipt-results" aria-live="polite"></div>
+              </section>
+              <div class="ops-results" id="payments_receipts-list" aria-live="polite"><p class="muted">Select this section to load records.</p></div>
+            </section>
+            <section class="panel tab hide" id="production">
+              <div class="ops-section-head"><h2>Production</h2><span class="ops-section-label">Supabase live view</span></div>
+              <p class="muted">Order-linked production steps currently stored in Supabase. Workflow editing will follow agreed production transitions and staff permissions.</p>
+              <p class="alert ops-safety-note">Review stage: read-only. No legacy Airtable import, Excel write or customer notification is triggered here.</p>
+              <div class="ops-results" id="production-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
+            </section>
+            <section class="panel tab hide" id="fundi_management">
+              <div class="ops-section-head"><h2>Fundi Management</h2><span class="ops-section-label">Supabase live view</span></div>
+              <p class="muted">Current fundi assignments linked to orders. Sensitive pay and advances are intentionally excluded from this overview.</p>
+              <p class="alert ops-safety-note">Review stage: read-only. No legacy Airtable import, Excel write or customer notification is triggered here.</p>
+              <div class="ops-results" id="fundi_management-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
+            </section>
+            <section class="panel tab hide" id="deliveries">
+              <div class="ops-section-head"><h2>Deliveries</h2><span class="ops-section-label">Supabase live view</span></div>
+              <p class="muted">Orders with a scheduled delivery date. Physical delivery jobs, time windows, transport assignment and proof are not yet modeled.</p>
+              <p class="alert ops-safety-note">Review stage: read-only. No legacy Airtable import, Excel write or customer notification is triggered here.</p>
+              <div class="ops-results" id="deliveries-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
+            </section>
+            <section class="panel tab hide" id="materials_inventory">
+              <div class="ops-section-head"><h2>Materials & Inventory</h2><span class="ops-section-label">Supabase live view</span></div>
+              <p class="muted">Airtable Materials and Product Recipes have been audited. We will not display invented stock quantities or create material transactions before validating units, costs and opening balances.</p>
+              <p class="alert ops-safety-note">Review stage: read-only. No legacy Airtable import, Excel write or customer notification is triggered here.</p>
+              <div class="ops-results" id="materials_inventory-list" aria-live="polite"><p class="muted">Select this section to load its records.</p></div>
+            </section>
+            <section class="panel tab hide" id="workflow_status">
+              <h2>Automation readiness</h2>
+              <p class="alert" id="provider-status">
+                Loading provider delivery status…
+              </p>
+              <h3>Queued business events</h3>
+              <ul id="event-summary"></ul>
+              <h3>Provider actions</h3>
+              <div id="workflow-list"></div>
+            </section>
+            <section class="panel tab hide" id="settings">
+              <h2>Settings</h2>
+              <p class="muted">Staff account</p>
+              <p id="staff-email"></p>
+              <p id="staff-role"></p>
+            </section>
+            <p id="status" role="status"></p>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script type="module">
+import {bindShowroom} from "./showroom.js";
+document.querySelector("#login").classList.add("hide");
+document.querySelector("#app").classList.remove("hide");
+document.querySelector("#overview").classList.add("hide");
+document.querySelector("#orders").classList.remove("hide");
+const orders=Array.from({length:20},(_,i)=>({
+ id:"qa-"+i,external_order_id:"WDL-2026-"+(i+1),sales_type:"custom",status:"production",operational_status:"production",
+ customer_name:"Test customer "+(i+1),customer_phone:"+12025550142",product_name:"Custom sofa",total_payable_kes:25000,
+ verified_payments_kes:0,pending_payments_kes:5000,balance_kes:25000,recorded_payments_kes:5000,recorded_balance_kes:20000,
+ handover_method:"delivery",delivery_date:"2026-12-08",served_by_name:"Test staff",version:"test"
+}));
+window.qa=bindShowroom({api:async()=>({orders,total:orders.length,more:false}),money:v=>String(v),showLegacyOrders:()=>{},isEnabled:()=>true});
+await window.qa.refresh();
+document.documentElement.dataset.qaReady="true";
+</script>
+  </body>
+</html>
