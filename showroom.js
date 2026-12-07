@@ -3,7 +3,7 @@ const sources = {walk_in:"Walk-in",online:"Online",returning:"Returning Customer
 const transport = {free:"Free Delivery",client:"Client Pays Transport",shared:"Shared Transport, 50/50"};
 const statuses = {draft:"Draft",received:"Received","in production":"In Production",ready:"Ready",delivered:"Delivered",cancelled:"Cancelled"};
 
-const lifecycleLabels={received:"Received",pending:"Pending Order",production:"In Production",ready:"Ready",delivered:"Delivered"};
+const lifecycleLabels={received:"Received",pending:"Pending Order",production:"In Production",fabrication:"In Fabrication",ready:"Ready",delivered:"Delivered"};
 const workLabels={not_required:"Not required",pending:"Pending",in_progress:"In progress",completed:"Completed"};
 const byId = (id) => document.getElementById(id);
 const node = (tag,text) => {
@@ -272,6 +272,43 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     }
     return [...[order.total_payable_kes,paid,balance].map(value=>value==null?"—":currency.format(Number(value))),status];
   }
+  function quickStatus(row) {
+    const current=row.display_status||row.status;
+    const label=lifecycleLabels[current]||status(current);
+    if(!row.sales_type||["delivered","cancelled"].includes(current)) return label;
+    const select=node("select");
+    select.setAttribute("aria-label","Order status for "+(shortOrderReference(row.external_order_id)||row.id));
+    select.style.minWidth="145px";
+    select.add(new Option(label||"Select status",current));
+    select.options[0].disabled=true;
+    const choices={...lifecycleLabels};
+    if(row.sales_type!=="custom"){delete choices.production;delete choices.fabrication;}
+    if(current!=="ready") delete choices.delivered;
+    for(const [key,name] of Object.entries(choices)) if(key!==current) select.add(new Option(name,key));
+    select.value=current;
+    select.onchange=async()=>{
+      const stage=select.value;
+      if(stage===current)return;
+      if(stage==="delivered"&&!window.confirm("Confirm this order has actually been delivered or collected by the customer. This does not verify payment.")){
+        select.value=current;return;
+      }
+      select.disabled=true;
+      try {
+        await api("showroom_quick_status",{id:row.id,version:row.version,stage,delivery_confirmed:stage==="delivered"});
+        await refresh();
+        const notice=node("p","Order status updated.");
+        notice.setAttribute("role","status");
+        results.prepend(notice);
+      } catch(error){
+        select.value=current;
+        select.disabled=false;
+        const notice=node("p",errorText(error));
+        notice.setAttribute("role","alert");
+        results.prepend(notice,button("Refresh orders",refresh));
+      }
+    };
+    return select;
+  }
   async function refresh() {
     const serial=++listRequest;
     results.replaceChildren(node("p","Loading…"));
@@ -320,14 +357,13 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
           return [orderButton(r),r.customer_name,r.product_name,...paymentColumns(r),money(r.verified_deposit_kes),progressLabel,r.instalment_period,r.next_instalment_date];
         }),[3,4,5,7]));
       else results.replaceChildren(table(
-        ["Order","Customer","Product",...financialColumns,view==="fabrication"?"Fabrication":"Status","Delivery arrangement","Expected delivery","Served by"],
+        ["Order","Customer","Product",...financialColumns,"Status","Delivery arrangement","Expected delivery","Served by"],
         rows.map(r=>{
           const customer=node("div");
           const contact=contactActions();
           contact.update(r.customer_phone);
           customer.append(node("span",r.customer_name),contact.actions);
-          const stage=view==="fabrication"?workLabels[r.fabrication_status]:
-            lifecycleLabels[r.display_status]||status(r.display_status||r.status);
+          const stage=quickStatus(r);
           return [orderButton(r),customer,r.product_name,...paymentColumns(r),stage,[r.handover_method==="collection"?"Showroom collection":r.handover_method==="delivery"?"Delivery":null,r.direct_transport==="true"?"Customer pays carrier directly":transport[r.transport_agreement]].filter(Boolean).join(" · "),
             nairobi(r.delivery_date,Boolean(r.scheduled_delivery_time)),r.served_by_name];
         }),[3,4,5]));
@@ -382,9 +418,9 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     }
   }
   function lifecycleFields(fields,order,defaultStatus=null) {
-    const delivered=order.status?.toLowerCase()==="delivered";
+    const delivered=order.status?.toLowerCase()==="delivered"||order.operational_status==="delivered";
     const lifecycle=field(fields,"Order Status","operational_status",delivered?"delivered":order.operational_status||defaultStatus,{
-      choices:lifecycleLabels,placeholder:"Select status",required:!order.id
+      choices:Object.fromEntries(Object.entries(lifecycleLabels).filter(([key])=>key!=="fabrication"&&(order.sales_type==="custom"||key!=="production"))),placeholder:"Select status",required:!order.id
     });
     if(!delivered) lifecycle.querySelector('option[value="delivered"]').disabled=true;
     else for(const option of lifecycle.options) option.disabled=option.value!=="delivered";

@@ -20,6 +20,8 @@ const shortReference = String.raw`regexp_replace(o.external_order_id,'^(WDL-[0-9
 const confirmedTerms = "(o.confirmed_at is not null and o.quoted_total_kes is not null and t.customer_transport_kes is not null) as terms_confirmed";
 const payable = "o.quoted_total_kes+coalesce(t.customer_transport_kes,0)";
 const displayStatus = "case when lower(o.status) in ('cancelled','delivered') then lower(o.status) " +
+  "when o.operational_status='delivered' then 'delivered' " +
+  "when o.sales_type='custom' and o.operational_status='production' and o.fabrication_status='in_progress' then 'fabrication' " +
   "else coalesce(o.operational_status,case lower(o.status) when 'confirmed' then 'received' " +
   "when 'in production' then 'production' when 'in_production' then 'production' " +
   "when 'pending order' then 'pending' else lower(o.status) end) end";
@@ -61,13 +63,13 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
         where ($1='' or strpos(lower(concat_ws(' ',o.external_order_id,${shortReference},c.full_name,c.phone,o.showroom_product,p.name)),lower($1))>0)
           and ($2='' or o.sales_type=$2)
           and case $3
-            when 'fabric' then o.fabric_required and not o.fabric_bought and lower(o.status) not in ('cancelled','delivered')
-            when 'frames' then o.sales_type='custom' and o.frame_work_status in ('pending','in_progress') and lower(o.status) not in ('cancelled','delivered')
-            when 'production' then (o.sales_type='custom' or o.sales_type is null) and (o.operational_status='production' or (o.operational_status is null and lower(o.status) in ('in production','in_production'))) and lower(o.status) not in ('cancelled','delivered')
-            when 'fabrication' then o.sales_type='custom' and o.fabrication_status='in_progress' and lower(o.status) not in ('cancelled','delivered')
-            when 'ready' then (o.operational_status='ready' or (o.operational_status is null and lower(o.status)='ready')) and lower(o.status) not in ('cancelled','delivered')
+            when 'fabric' then o.fabric_required and not o.fabric_bought and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
+            when 'frames' then o.sales_type='custom' and o.frame_work_status in ('pending','in_progress') and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
+            when 'production' then (o.sales_type='custom' or o.sales_type is null) and (o.operational_status='production' or (o.operational_status is null and lower(o.status) in ('in production','in_production'))) and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
+            when 'fabrication' then o.sales_type='custom' and o.fabrication_status='in_progress' and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
+            when 'ready' then (o.operational_status='ready' or (o.operational_status is null and lower(o.status)='ready')) and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
             when 'installments' then o.payment_arrangement='installments' and lower(o.status)<>'cancelled'
-            when 'delivered' then lower(o.status)='delivered'
+            when 'delivered' then lower(o.status)<>'cancelled' and (lower(o.status)='delivered' or o.operational_status='delivered')
             else true end
           and ($4='' or ($4='draft' and lower(o.status)='draft') or ${displayStatus}=$4)
         order by o.created_at desc,o.id limit 26 offset $5`,
@@ -124,6 +126,23 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
       const {data,error} = await storage().createSignedUrl(file.object_path,120);
       if (error) return reply({error:"Photo unavailable"},502);
       return reply({url:data.signedUrl});
+    }
+  }
+
+  if (req.method === "POST" && action === "showroom_quick_status") {
+    let payload;
+    try { payload=await req.json(); } catch { return reply({error:"Invalid status data"},400); }
+    if (!payload || !idPattern.test(payload.id) || typeof payload.version!=="string" ||
+      !["received","pending","production","fabrication","ready","delivered"].includes(payload.stage))
+      return reply({error:"Invalid order status request"},400);
+    try {
+      const [row]=await query("select woodland.quick_showroom_status($1,$2::text::jsonb) as result",[me.id,JSON.stringify({
+        id:payload.id,version:payload.version,stage:payload.stage,delivery_confirmed:payload.delivery_confirmed===true
+      })]);
+      return reply(row.result);
+    } catch(error) {
+      if(error instanceof Error && "code" in error && error.code==="P0001")return reply({error:error.message},409);
+      throw error;
     }
   }
 
