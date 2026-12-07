@@ -21,7 +21,10 @@ function options(select,values,first) {
   select.replaceChildren(new Option(first,""));
   for (const [key,label] of Object.entries(values)) select.add(new Option(label,key));
 }
+let disposeTableNavigation=()=>{};
 function table(headers,rows,numeric=[]) {
+  const section=node("div");
+  section.className="showroom-table-shell";
   const wrapper = node("div");
   wrapper.className = "showroom-scroll";
   wrapper.tabIndex = 0;
@@ -46,7 +49,56 @@ function table(headers,rows,numeric=[]) {
     }
   }
   wrapper.append(list);
-  return wrapper;
+
+  // A sticky, touch-friendly horizontal control sits outside the scrolling table.
+  // Both directions stay synchronized with native swiping, scrolling and keyboard input.
+  const navigation=node("div");
+  navigation.className="showroom-scroll-nav";
+  navigation.hidden=true;
+  navigation.setAttribute("role","group");
+  navigation.setAttribute("aria-label","Scroll order columns");
+  const label=node("div","Scroll columns");
+  label.className="showroom-scroll-label";
+  const controls=node("div");
+  controls.className="showroom-scroll-controls";
+  const slider=node("input");
+  slider.type="range";
+  slider.min="0";
+  slider.max="0";
+  slider.step="1";
+  slider.value="0";
+  slider.setAttribute("aria-label","Horizontal order table position");
+  const move=direction=>{
+    wrapper.scrollLeft+=direction*Math.max(40,Math.floor(wrapper.clientWidth*.8));
+    sync();
+  };
+  const left=button("←",()=>move(-1));
+  const right=button("→",()=>move(1));
+  left.setAttribute("aria-label","Scroll order columns left");
+  right.setAttribute("aria-label","Scroll order columns right");
+  const sync=()=>{
+    const max=Math.max(0,wrapper.scrollWidth-wrapper.clientWidth);
+    const position=Math.min(max,Math.max(0,wrapper.scrollLeft));
+    navigation.hidden=max<=1;
+    slider.max=String(max);
+    slider.value=String(Math.round(position));
+    slider.setAttribute("aria-valuetext",max?Math.round(position/max*100)+"% across table":"No horizontal scrolling needed");
+    left.disabled=position<=1;
+    right.disabled=position>=max-1;
+  };
+  slider.addEventListener("input",()=>{
+    wrapper.scrollLeft=Number(slider.value);
+    sync();
+  });
+  wrapper.addEventListener("scroll",sync,{passive:true});
+  controls.append(left,slider,right);
+  navigation.append(label,controls);
+  section.append(navigation,wrapper);
+  const observer=new ResizeObserver(sync);
+  observer.observe(wrapper);
+  observer.observe(list);
+  disposeTableNavigation=()=>observer.disconnect();
+  return section;
 }
 function nairobi(value, includeTime = false) {
   return value ? new Intl.DateTimeFormat("en-KE",{
@@ -333,6 +385,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
   }
   async function refresh() {
     const serial=++listRequest;
+    disposeTableNavigation();
     results.replaceChildren(node("p","Loading…"));
     byId("showroom-pagination").hidden=true;
     const enabled=isEnabled();
