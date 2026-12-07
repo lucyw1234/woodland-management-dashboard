@@ -123,8 +123,15 @@ Deno.serve(async(req)=>{
       if(!urls.some(Boolean))return reply({error:"Product photos are temporarily unavailable"},503);
       return reply({urls});
     }
-    if(req.method==="GET"&&action==="products"){
-      const columns="p.id,p.name,p.category,p.description,p.starting_price_kes,p.availability,p.image_urls,p.published_image_urls,p.catalog_approved,p.ai_visible";
+    if(req.method==="GET"&&["products","product_detail"].includes(action||"")){
+      const columns="p.id,p.name,p.category,p.description,p.starting_price_kes,p.availability,p.image_urls,p.published_image_urls,p.catalog_approved,p.ai_visible,p.updated_at::text as version";
+      if(action==="product_detail"){
+        const pid=u.searchParams.get("id")||"";
+        if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(pid))return reply({error:"Invalid product"},400);
+        const rows=await query("select "+columns+" from woodland.products p where p.id=$1::uuid",[pid]);
+        if(!rows.length)return reply({error:"Product not found"},404);
+        return reply({product:(await cataloguePhotos(rows))[0]});
+      }
       if(!u.searchParams.has("page")){
         const rows=await query("select "+columns+" from woodland.products p order by p.updated_at desc,p.id desc limit 100");
         return reply({products:await cataloguePhotos(rows)});
@@ -137,8 +144,9 @@ Deno.serve(async(req)=>{
       }
       const search=(u.searchParams.get("q")||"").trim().slice(0,100).toLowerCase();
       const sold="exists(select 1 from woodland.ready_mades s where s.product_id=p.id and s.status='Sold') and not exists(select 1 from woodland.ready_mades s where s.product_id=p.id and s.status in ('Available','Reserved'))";
-      const rows=await query(`select ${columns} from woodland.products p where
-        ($1::text='' or strpos(lower(concat_ws(' ',p.name,p.category,p.description)), $1::text)>0) and
+      const category=(u.searchParams.get("category")||"all").trim().toLowerCase().slice(0,100);
+      const categoryExpr="case when lower(trim(coalesce(p.category,''))) in ('bed','box bed') then 'bed' when lower(trim(coalesce(p.category,''))) in ('sofa','living room sofa sets') then 'sofa' when lower(trim(coalesce(p.category,'')))='' then 'uncategorised' else lower(trim(p.category)) end";
+      const condition=`($1::text='' or strpos(lower(concat_ws(' ',p.name,p.category,p.description)), $1::text)>0) and
         case $2::text
           when 'draft' then not p.catalog_approved
           when 'approved' then p.catalog_approved
@@ -146,9 +154,12 @@ Deno.serve(async(req)=>{
           when 'sold' then ${sold}
           when 'unverified' then p.availability='unverified'
           else true
-        end order by p.updated_at desc,p.id desc limit 25 offset $3::integer`,[search,filter,(page-1)*24]);
-      const [counts]=await query("select count(*) filter(where not catalog_approved) as drafts from woodland.products");
-      return reply({products:await cataloguePhotos(rows.slice(0,24)),page,has_more:rows.length>24,draft_count:Number(counts?.drafts??0)});
+        end and ($3::text='all' or ${categoryExpr}=$3::text)`;
+      const rows=await query(`select ${columns} from woodland.products p where ${condition} order by p.updated_at desc,p.id desc limit 25 offset $4::integer`,[search,filter,category,(page-1)*24]);
+      const [counts]=await query("select count(*)::int as total,count(*) filter(where not catalog_approved)::int as drafts from woodland.products");
+      const [matched]=await query(`select count(*)::int as total from woodland.products p where ${condition}`,[search,filter,category]);
+      const categories=await query(`select ${categoryExpr} as category,count(*)::int as total from woodland.products p group by 1 order by 1`);
+      return reply({products:await cataloguePhotos(rows.slice(0,24)),page,has_more:rows.length>24,draft_count:Number(counts?.drafts??0),total_count:counts.total,matched_count:matched.total,category_counts:categories});
     }
     if(req.method==="GET"&&action==="ready_mades"){
       const rows=await query("select id,item_code,airtable_record_id,name,colour,status,selling_price_kes,date_added,date_sold,reservation_reference,source,updated_at,(select count(*)::int from woodland.ready_made_photos a where a.ready_made_id=r.id) photo_count from woodland.ready_mades r order by updated_at desc limit 100");
@@ -325,11 +336,15 @@ Deno.serve(async(req)=>{
       if(!key)return reply({error:"Photo storage service unavailable"},503);
       const service=createClient(BASE,key,{auth:{persistSession:false,autoRefreshToken:false}});
       const ext=file.type==="image/jpeg"?"jpg":file.type==="image/png"?"png":"webp";
-      const path=productId+"/"+crypto.randomUUID()+"."+ext;
-      const uploaded=await service.storage.from("woodland-product-photos").upload(path,bytes,{contentType:file.type,upsert:false});
-      if(uploaded.error)return reply({error:"Storage upload failed"},500);
-      await query("update woodland.products set image_urls=image_urls||to_jsonb($2::text),updated_at=now(),catalog_approved=false,ai_visible=false where id=$1::uuid",[productId,path]);
-      return reply({ok:true,path});
+      // Content-addressed paths make retries safe even when the first response was lost.
+      const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+      const path=productId+"/"+hash+"."+ext;
+      const uploaded=await service.storage.from("woodland-product-photos").upload(path,bytes,{contentType:file.type,upsert:true});
+      if(uploaded.error)return reply({error:"Storage upload failed. Retry this photo."},503);
+      await query("update woodland.products set image_urls=coalesce(image_urls,'[]'::jsonb)||to_jsonb($2::text),updated_at=now(),catalog_approved=false,ai_visible=false where id=$1::uuid and not (coalesce(image_urls,'[]'::jsonb) ? $2::text)",[productId,path]);
+      const current=await query("select updated_at::text as version from woodland.products where id=$1::uuid",[productId]);
+      if(!current.length)return reply({error:"Product no longer exists"},404);
+      return reply({ok:true,path,version:current[0].version});
     }
     if(req.method==="POST"){
       const b=await req.json();
@@ -551,16 +566,21 @@ Deno.serve(async(req)=>{
         if(!["available","made_to_order","unavailable","unverified"].includes(b.availability))return reply({error:"Invalid availability"},400);
         const price=b.starting_price_kes===null?null:Number(b.starting_price_kes);
         if(price!==null&&(!Number.isFinite(price)||price<0))return reply({error:"Invalid price"},400);
-        const updated=await query("update woodland.products set name=$2,category=$3,description=$4,starting_price_kes=$5,pricing_type=case when $5::numeric is null then 'quote_required' else 'starting_from' end,availability=$6,catalog_approved=false,ai_visible=false,updated_at=now() where id=$1::uuid returning id",[b.product_id,b.name.trim(),String(b.category||"").slice(0,100),String(b.description||"").slice(0,2000),price,b.availability]);
-        if(!updated.length)return reply({error:"Product not found"},404);
-        return reply({ok:true,id:updated[0].id});
+        const removals=b.remove_photo_paths??[];
+        if(!Array.isArray(removals)||removals.some(path=>typeof path!=="string"||!path.startsWith(b.product_id+"/")||path.length>500))return reply({error:"Invalid photo selection"},400);
+        const version=b.expected_version??null;
+        if(version!==null&&(typeof version!=="string"||!Number.isFinite(Date.parse(version))))return reply({error:"Refresh product before editing"},409);
+        if(removals.length&&(!version||!["owner","manager"].includes(me.role)))return reply({error:"Only the owner or manager can remove photos from a current product edit"},403);
+        const updated=await query("update woodland.products set name=$2,category=$3,description=$4,starting_price_kes=$5,pricing_type=case when $5::numeric is null then 'quote_required' else 'starting_from' end,availability=$6,image_urls=coalesce(image_urls,'[]'::jsonb)-array(select jsonb_array_elements_text($7::jsonb)),catalog_approved=false,ai_visible=false,updated_at=now() where id=$1::uuid and ($8::timestamptz is null or updated_at=$8::timestamptz) and coalesce(image_urls,'[]'::jsonb) ?& array(select jsonb_array_elements_text($7::jsonb)) returning id,updated_at::text as version",[b.product_id,b.name.trim(),String(b.category||"").slice(0,100),String(b.description||"").slice(0,2000),price,b.availability,JSON.stringify(removals),version]);
+        if(!updated.length)return reply({error:"Product changed since you opened it. Reopen the product before saving."},409);
+        return reply({ok:true,id:updated[0].id,version:updated[0].version});
       }
       if(action==="approve_product"){
         const pid=b.product_id;
         const delegatedTestApproval=me.role==="manager" && pid==="0e1e127c-480c-4c4c-99b8-f0347ae203f5" && b.owner_confirmed===true;
         if(me.role!=="owner"&&!delegatedTestApproval)return reply({error:"Only the owner can approve products. This confirmed sofa has a limited approval exception for the current test."},403);
         if(typeof pid!=="string"||!/^[0-9a-f-]{36}$/i.test(pid))return reply({error:"Invalid product"},400);
-        const candidates=await query("select id,name,category,pricing_type,starting_price_kes,availability,image_urls from woodland.products where id=$1::uuid and length(trim(name))>0 and length(trim(coalesce(category,'')))>0 and availability <> 'unverified' and jsonb_typeof(image_urls)='array' and jsonb_array_length(image_urls)>0",[pid]);
+        const candidates=await query("select id,name,category,pricing_type,starting_price_kes,availability,image_urls,updated_at::text as version from woodland.products where id=$1::uuid and length(trim(name))>0 and length(trim(coalesce(category,'')))>0 and availability <> 'unverified' and jsonb_typeof(image_urls)='array' and jsonb_array_length(image_urls)>0",[pid]);
         if(!candidates.length)return reply({error:"Product needs a category, verified availability and at least one photo before approval"},409);
         const product=candidates[0];
         if(product.pricing_type==='fixed'&&product.starting_price_kes===null)return reply({error:"Fixed-price product needs an approved price"},409);
@@ -568,17 +588,25 @@ Deno.serve(async(req)=>{
         if(!key)return reply({error:"Photo publication service unavailable"},503);
         const service=createClient(BASE,key,{auth:{persistSession:false,autoRefreshToken:false}});
         const publicUrls=[];
+        const publicPaths:string[]=[];
+        const abortPublication=async(message:string,status:number)=>{
+          // Only discard new, unreferenced copies created by this attempted approval.
+          if(publicPaths.length)await service.storage.from("woodland-approved-product-photos").remove(publicPaths).catch(()=>{});
+          return reply({error:message},status);
+        };
         for(const filePath of product.image_urls) {
-          if(typeof filePath!=="string"||!filePath.startsWith(pid+"/"))return reply({error:"Invalid product photo path"},409);
+          if(typeof filePath!=="string"||!filePath.startsWith(pid+"/"))return await abortPublication("Invalid product photo path",409);
           const data=await service.storage.from("woodland-product-photos").download(filePath);
-          if(data.error||!data.data)return reply({error:"Unable to retrieve a product photo for publication"},503);
+          if(data.error||!data.data)return await abortPublication("Unable to retrieve a product photo for publication",503);
           const target=pid+"/"+crypto.randomUUID()+"."+filePath.split(".").pop();
           const uploaded=await service.storage.from("woodland-approved-product-photos").upload(target,data.data,{contentType:data.data.type||"image/jpeg",upsert:false});
-          if(uploaded.error)return reply({error:"Unable to publish an approved product photo"},503);
+          if(uploaded.error)return await abortPublication("Unable to publish an approved product photo",503);
+          publicPaths.push(target);
           const publicUrl=service.storage.from("woodland-approved-product-photos").getPublicUrl(target).data.publicUrl;
           publicUrls.push(publicUrl);
         }
-        const approved=await query("update woodland.products set catalog_approved=true,ai_visible=true,published_image_urls=case when jsonb_typeof($2::jsonb)='string' then ($2::jsonb #>> '{}')::jsonb else $2::jsonb end,verified_at=now(),updated_at=now() where id=$1::uuid returning id",[pid,JSON.stringify(publicUrls)]);
+        const approved=await query("update woodland.products set catalog_approved=true,ai_visible=true,published_image_urls=case when jsonb_typeof($2::jsonb)='string' then ($2::jsonb #>> '{}')::jsonb else $2::jsonb end,verified_at=now(),updated_at=now() where id=$1::uuid and updated_at=$3::timestamptz and not catalog_approved returning id",[pid,JSON.stringify(publicUrls),product.version]);
+        if(!approved.length)return await abortPublication("Product changed during approval. Refresh and approve the latest draft.",409);
         await query("insert into woodland.product_approval_audit(product_id,staff_id,approval_basis,price_at_approval) values($1::uuid,$2::uuid,$3,$4)",[pid,me.id,delegatedTestApproval?"Owner price and test approval confirmed by manager":"Owner dashboard approval",product.starting_price_kes]);
         return reply({ok:true,images_published:publicUrls.length});
       }
@@ -587,8 +615,8 @@ Deno.serve(async(req)=>{
         if(!["available","made_to_order","unavailable","unverified"].includes(b.availability))return reply({error:"Invalid availability"},400);
         const price=b.starting_price_kes===null?null:Number(b.starting_price_kes);
         if(price!==null&&(!Number.isFinite(price)||price<0))return reply({error:"Invalid price"},400);
-        const r=await query("insert into woodland.products(name,category,description,starting_price_kes,pricing_type,availability,catalog_approved,ai_visible) values($1,$2,$3,$4,case when $4::numeric is null then 'quote_required' else 'starting_from' end,$5,false,false) returning id",[b.name.trim(),String(b.category||"").slice(0,100),String(b.description||"").slice(0,2000),price,b.availability]);
-        return reply({ok:true,id:r[0].id});
+        const r=await query("insert into woodland.products(name,category,description,starting_price_kes,pricing_type,availability,catalog_approved,ai_visible) values($1,$2,$3,$4,case when $4::numeric is null then 'quote_required' else 'starting_from' end,$5,false,false) returning id,updated_at::text as version",[b.name.trim(),String(b.category||"").slice(0,100),String(b.description||"").slice(0,2000),price,b.availability]);
+        return reply({ok:true,id:r[0].id,version:r[0].version});
       }
     }
     return reply({error:"Unknown operation"},404);

@@ -561,6 +561,8 @@
                   <form id="product-search-form" class="product-search">
                     <label for="product-search">Search products</label>
                     <input id="product-search" type="search" maxlength="100" placeholder="Name, category or description" />
+                    <label for="product-category">Category</label>
+                    <select id="product-category"><option value="all">All categories</option></select>
                     <label for="product-filter">Filter products</label>
                     <select id="product-filter">
                       <option value="all">All products</option>
@@ -572,6 +574,7 @@
                     </select>
                     <button type="submit">Search</button>
                   </form>
+                  <p id="product-counts" class="muted" role="status" aria-live="polite"></p>
                   <div id="productlist"></div>
                   <div class="product-pages hide" id="product-pages" role="navigation" aria-label="Product pages">
                     <button type="button" id="product-prev">Previous</button>
@@ -608,13 +611,15 @@
                     <option value="made_to_order">Made to order</option>
                     <option value="unavailable">Unavailable</option></select
                   ><div id="existing-product-photos" class="existing-product-photos hide" aria-live="polite"></div><label for="pphotos"
-                    >Product photos (JPG, PNG or WebP, up to 5 MB each)</label
+                    >Add product photos (select files in multiple batches)</label
                   ><input
                     id="pphotos"
                     type="file"
-                    accept="image/jpeg,image/png,image/webp"
+                    accept="image/*"
                     multiple
-                  /><button type="submit" class="primary">
+                  /><p class="muted">Large photos will be resized when possible. If a photo fails, you can retry it without re-uploading the successful photos.</p>
+                  <div id="pending-product-photos" aria-live="polite"></div>
+                  <button type="submit" class="primary">
                     Save product draft</button
                   ><button type="button" id="cancel-product-edit" class="hide">
                     Cancel edit

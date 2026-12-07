@@ -21,7 +21,7 @@ function showSignIn(message) {
   showroomOrdersEnabled=false;
   phase2FinanceEnabled=false;
   showroomManualPaymentsEnabled=false;
-  editingProductId=null;
+  resetProductForm();
   $("showroom-dialog").close();
   $("app").classList.add("hide");
   $("login").classList.remove("hide");
@@ -375,8 +375,39 @@ async function conversation(handoff) {
   }
 }
 
+let editingProductVersion=null, editingProductSnapshot=null, productSaving=false;
+const removedProductPhotos=new Set();
+const pendingProductPhotos=[];
+function renderPendingProductPhotos() {
+  const list=$("pending-product-photos");
+  list.replaceChildren();
+  if(!pendingProductPhotos.length)return;
+  list.append(element("strong",pendingProductPhotos.length+" photo(s) queued"));
+  for(const item of pendingProductPhotos) {
+    const row=element("div",null,"pending-product-photo");
+    row.append(element("span",item.original.name+(item.error?" — "+item.error:"")));
+    const remove=element("button","Remove");
+    remove.type="button";
+    remove.disabled=productSaving;
+    remove.onclick=()=>{pendingProductPhotos.splice(pendingProductPhotos.indexOf(item),1);renderPendingProductPhotos();};
+    row.append(remove);list.append(row);
+  }
+}
+$("pphotos").addEventListener("change",()=>{
+  for(const file of $("pphotos").files){
+    const key=JSON.stringify([file.name,file.size,file.lastModified,file.type]);
+    if(!pendingProductPhotos.some(item=>item.key===key))pendingProductPhotos.push({key,original:file});
+  }
+  $("pphotos").value="";
+  renderPendingProductPhotos();
+});
 function resetProductForm() {
   editingProductId = null;
+  editingProductVersion=null;
+  editingProductSnapshot=null;
+  removedProductPhotos.clear();
+  pendingProductPhotos.length=0;
+  renderPendingProductPhotos();
   $("addproduct").reset();
   $("product-form-title").textContent = "Add draft product";
   $("cancel-product-edit").classList.add("hide");
@@ -576,7 +607,9 @@ function renderEditProductPhotos(product) {
   const source=productPhotoSource(product);
   const loader=productPhotoLoader(source);
   container.classList.remove("hide");
-  container.append(element("strong","Current product photos ("+source.count+")"));
+  editingProductSnapshot=product;
+  const paths=photoList(product.image_urls);
+  container.append(element("strong","Current product photos ("+(paths.length-removedProductPhotos.size)+")"));
   const grid=element("div",null,"edit-product-photo-grid");
   for(let index=0;index<source.count;index++){
     const button=element("button",null,"edit-product-photo");
@@ -589,9 +622,27 @@ function renderEditProductPhotos(product) {
     loader.load(image,index);
     button.append(image);
     button.onclick=()=>openProductPhotoViewer([],index,product.name,source);
-    grid.append(button);
+    const wrap=element("div",null,"edit-product-photo-tile");
+    // Never offer removal against a mismatched public/private gallery.
+    const path=paths.length===source.count?paths[index]:null;
+    const removing=removedProductPhotos.has(path);
+    if(removing)wrap.classList.add("photo-pending-removal");
+    wrap.append(button);
+    if(path&&["owner","manager"].includes(staffRole)){
+      const remove=element("button",removing?"Undo removal":"Remove photo","photo-remove");
+      remove.type="button";
+      remove.disabled=productSaving;
+      remove.setAttribute("aria-label",(removing?"Undo removal of photo ":"Remove photo ")+(index+1));
+      remove.onclick=()=>{
+        if(removedProductPhotos.has(path))removedProductPhotos.delete(path);
+        else removedProductPhotos.add(path);
+        renderEditProductPhotos(product);
+      };
+      wrap.append(remove);
+    }
+    grid.append(wrap);
   }
-  container.append(grid,loader.retry,element("p","These photos are already saved. Choosing new files will add photos, not replace the existing ones.","muted"));
+  container.append(grid,loader.retry,element("p","Changes to existing photos take effect only when you save the draft. New files are added to the remaining photos.","muted"));
 }
 
 let productPage = 1;
@@ -599,7 +650,7 @@ let productSearch = "";
 let productRequest = 0;
 async function showProducts() {
   const request = ++productRequest;
-  const params = new URLSearchParams({page:String(productPage),q:productSearch,filter:$("product-filter").value});
+  const params = new URLSearchParams({page:String(productPage),q:productSearch,filter:$("product-filter").value,category:$("product-category").value});
   const data = await api("products&"+params);
   if (request !== productRequest) return;
   if (!Number.isInteger(data.page)) throw Error("Product search is unavailable.");
@@ -609,7 +660,17 @@ async function showProducts() {
   }
   $("rc").textContent = data.draft_count;
   $("review-detail").textContent = "Catalogue drafts";
-  $("product-page-label").textContent = "Page "+data.page;
+  const categorySelect=$("product-category"), selected=categorySelect.value;
+  if(Array.isArray(data.category_counts)){
+    categorySelect.replaceChildren(new Option("All categories ("+data.total_count+")","all"));
+    for(const {category,total} of data.category_counts){
+      const label=({bed:"Beds",sofa:"Sofas",chair:"Chairs"})[category]||titleCase(category);
+      categorySelect.add(new Option(label+" ("+total+")",category));
+    }
+    categorySelect.value=Array.from(categorySelect.options).some(o=>o.value===selected)?selected:"all";
+    $("product-counts").textContent=data.total_count+" products in catalogue · "+data.matched_count+" matching · Showing "+(data.products.length?((data.page-1)*24+1):0)+"–"+((data.page-1)*24+data.products.length);
+  }else $("product-counts").textContent="Showing "+data.products.length+" products";
+  $("product-page-label").textContent = "Page "+data.page+(Number.isInteger(data.matched_count)?" of "+Math.max(1,Math.ceil(data.matched_count/24)):"");
   $("product-prev").disabled = data.page <= 1;
   $("product-next").disabled = !data.has_more;
   $("product-pages").classList.toggle("hide", data.page <= 1 && !data.has_more);
@@ -642,6 +703,7 @@ async function showProducts() {
           : "Approve for AI",
       );
       approve.onclick = async () => {
+        if(productSaving)return;
         if (
           !confirm(
             "Approve this product, price and photographs for customer-facing AI use?",
@@ -666,8 +728,11 @@ async function showProducts() {
     } else card.append(document.createElement("br"));
     const edit = element("button", "Edit");
     edit.onclick = () => {
+      if(productSaving)return;
+      if((pendingProductPhotos.length||removedProductPhotos.size)&&!confirm("Discard unsaved photo changes?"))return;
       resetProductForm();
       editingProductId = product.id;
+      editingProductVersion=product.version??null;
       $("pname").value = product.name;
       $("pcategory").value = product.category || "";
       $("pdescription").value = product.description || "";
@@ -690,10 +755,12 @@ $("product-search-form").addEventListener("submit", event => {
   productPage = 1;
   void showProducts().catch(showError);
 });
-$("product-filter").addEventListener("change", () => {
-  productPage = 1;
-  void showProducts().catch(showError);
-});
+for(const id of ["product-filter","product-category"]){
+  $(id).addEventListener("change", () => {
+    productPage = 1;
+    void showProducts().catch(showError);
+  });
+}
 for (const [id,delta] of [["product-prev",-1],["product-next",1]]) {
   $(id).addEventListener("click", () => {
     productPage += delta;
@@ -1773,19 +1840,8 @@ $("addproduct").onsubmit = async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   const submit = form.querySelector("[type=submit]");
-  if (submit.disabled) return;
-  const photos = Array.from($("pphotos").files);
-  if (
-    photos.some(
-      (photo) =>
-        !["image/jpeg", "image/png", "image/webp"].includes(photo.type) ||
-        photo.size > 5242880 ||
-        photo.size < 10,
-    )
-  ) {
-    $("status").textContent = "Select JPG, PNG or WebP photos up to 5 MB each.";
-    return;
-  }
+  if (productSaving) return;
+  const removalPaths=[...removedProductPhotos];
   const payload = {
     name: $("pname").value,
     category: $("pcategory").value,
@@ -1793,44 +1849,60 @@ $("addproduct").onsubmit = async (event) => {
     starting_price_kes: $("pprice").value || null,
     availability: $("pavail").value,
   };
-  if (editingProductId) payload.product_id = editingProductId;
-  submit.disabled = true;
-  $("cancel-product-edit").disabled = true;
-  let productId;
-  let uploaded = 0;
+  if(editingProductId){
+    payload.product_id=editingProductId;
+    payload.expected_version=editingProductVersion;
+    payload.remove_photo_paths=removalPaths;
+  }
+  productSaving=true;
+  submit.disabled=true;
+  $("cancel-product-edit").disabled=true;
+  $("pphotos").disabled=true;
+  if(editingProductSnapshot)renderEditProductPhotos(editingProductSnapshot);
+  renderPendingProductPhotos();
+  let saved=null,uploaded=0;
   try {
-    const saved = await api(
-      editingProductId ? "update_product" : "create_product",
-      payload,
-    );
-    productId = saved.id;
-    for (const photo of photos) {
-      await uploadPhoto(productId, photo);
-      uploaded++;
+    saved=await api(editingProductId?"update_product":"create_product",payload);
+    editingProductId=saved.id;
+    editingProductVersion=saved.version;
+    removedProductPhotos.clear();
+    for(const item of [...pendingProductPhotos]){
+      try{
+        item.error="";
+        item.prepared??=await preparePhoto(item.original);
+        const result=await uploadPhoto(saved.id,item.prepared);
+        editingProductVersion=result.version;
+        pendingProductPhotos.splice(pendingProductPhotos.indexOf(item),1);
+        uploaded++;
+      }catch(error){item.error=error.message||"Upload failed";}
+      renderPendingProductPhotos();
     }
-    resetProductForm();
-    $("status").textContent =
-      "Saved product draft with " +
-      uploaded +
-      " new photo(s). Review required before AI visibility.";
-    await refresh();
-  } catch (error) {
-    if (productId) {
-      editingProductId = productId;
-      $("product-form-title").textContent = "Edit " + payload.name;
+    if(pendingProductPhotos.length){
+      $("product-form-title").textContent="Edit "+payload.name;
       $("cancel-product-edit").classList.remove("hide");
-      $("pphotos").value = "";
-      $("status").textContent =
-        "Draft saved. " +
-        uploaded +
-        " of " +
-        photos.length +
-        " photos uploaded. Select the remaining photos and save again. " +
-        error.message;
-      await refresh();
-    } else showError(error);
-  } finally {
-    submit.disabled = false;
-    $("cancel-product-edit").disabled = false;
+      const {product}=await api("product_detail&"+new URLSearchParams({id:saved.id}));
+      editingProductVersion=product.version;
+      renderEditProductPhotos(product);
+      $("status").textContent="Draft saved. "+uploaded+" photo(s) added; "+pendingProductPhotos.length+" failed. Review the failed files and save again to retry.";
+    } else {
+      resetProductForm();
+      $("status").textContent="Product draft saved. "+uploaded+" photo(s) added; "+removalPaths.length+" removed. Review and approve before AI visibility.";
+    }
+    await showProducts();
+  }catch(error){
+    if(saved){
+      $("product-form-title").textContent="Edit "+payload.name;
+      $("cancel-product-edit").classList.remove("hide");
+      editingProductSnapshot=null;
+      $("existing-product-photos").replaceChildren(element("p","Reopen the product to refresh saved photos.","muted"));
+      $("status").textContent="Draft saved. "+error.message+" Reopen the product if its photos cannot be refreshed.";
+    }else showError(error);
+  }finally{
+    productSaving=false;
+    submit.disabled=false;
+    $("cancel-product-edit").disabled=false;
+    $("pphotos").disabled=false;
+    if(editingProductSnapshot)renderEditProductPhotos(editingProductSnapshot);
+    renderPendingProductPhotos();
   }
 };
