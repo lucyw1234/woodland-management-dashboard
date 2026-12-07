@@ -253,24 +253,46 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       ["Order amount"+qualifier,order.quoted_total_kes],
       ["Transport"+qualifier,order.customer_transport_kes],
       ["Total payable"+qualifier,order.total_payable_kes],
+      ["Amount paid (recorded)",paymentAmounts(order).paid],
+      ["Balance after recorded payments"+qualifier,paymentAmounts(order).balance],
       ["Amount paid (verified)",order.verified_payments_kes],
       ["Pending verification",order.pending_payments_kes],
-      ["Remaining balance"+qualifier,order.balance_kes]
+      ["Balance after verified payments"+qualifier,order.balance_kes],
+      ...(Number(order.unrecorded_initial_payment_kes)>0?[["Saved amount not yet recorded",order.unrecorded_initial_payment_kes]]:[])
     ]) summary.append(node("dt",label),node("dd",money(value,"—")));
     return summary;
   }
   const currency=new Intl.NumberFormat("en-KE",{maximumFractionDigits:2});
-  const financialColumns=["Total Sale Price (KES)","Amount Paid (KES)","Balance (KES)","Payment Status"];
+  const financialColumns=["Total Sale Price (KES)","Amount Paid (recorded KES)","Balance (recorded KES)","Payment Status"];
+  function paymentAmounts(order) {
+    const verified=Number(order.verified_payments_kes||0);
+    const pending=Number(order.pending_payments_kes||0);
+    const paid=order.recorded_payments_kes==null?verified+pending:Number(order.recorded_payments_kes);
+    const balance=order.recorded_balance_kes==null
+      ?(order.balance_kes==null?null:Number(order.balance_kes)-pending)
+      :Number(order.recorded_balance_kes);
+    return {verified,pending,paid,balance};
+  }
   function paymentColumns(order) {
-    const paid=Number(order.verified_payments_kes||0);
-    const balance=order.balance_kes;
-    const status=node("div",paid===0?"Unpaid":balance!=null&&Number(balance)<=0?"Paid":"Partial");
-    if(Number(order.pending_payments_kes)>0) {
-      const pending=node("small","Pending Verification");
-      pending.className="showroom-pending";
-      status.append(pending);
+    const {verified,pending,paid,balance}=paymentAmounts(order);
+    const legacy=Number(order.unrecorded_initial_payment_kes||0);
+    const format=value=>value==null?"—":currency.format(Number(value));
+    const status=node("div",paid===0?(legacy>0?"Not recorded":"Unpaid"):balance!=null&&balance<=0
+      ?(pending>0?"Fully recorded":"Paid"):balance==null?"Recorded":"Partial");
+    const detail=(parent,label)=>{
+      const line=node("small",label);
+      line.className="showroom-pending";
+      parent.append(line);
+    };
+    const amountCell=node("div",format(paid));
+    const balanceCell=node("div",format(balance));
+    if(pending>0) {
+      detail(status,"Pending Verification");
+      detail(amountCell,"Verified: "+format(verified));
+      detail(balanceCell,"Verified balance: "+format(order.balance_kes));
     }
-    return [...[order.total_payable_kes,paid,balance].map(value=>value==null?"—":currency.format(Number(value))),status];
+    if(legacy>0) detail(status,"Saved amount not recorded: KES "+format(legacy));
+    return [format(order.total_payable_kes),amountCell,balanceCell,status];
   }
   function quickStatus(row) {
     const current=row.display_status||row.status;
@@ -347,7 +369,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
           return [orderButton(r),r.product_name,r.frame,workLabels[r.frame_work_status],gallery];
         })));
       else if(view==="installments") results.replaceChildren(table(
-        ["Order and payment history","Customer","Furniture",...financialColumns,"Verified deposit","Payment progress","Agreed period","Next instalment"],
+        ["Order and payment history","Customer","Furniture",...financialColumns,"Verified deposit","Verified payment progress","Agreed period","Next instalment"],
         rows.map(r=>{
           const payable=Number(r.total_payable_kes);
           const paid=Number(r.verified_payments_kes);
@@ -526,11 +548,11 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     pricing.append(stack);
     const numeric={type:"number",min:0,max:9999999999.99,step:".01",wide:true};
     const price=field(stack,"Agreed Sales Price (KES)","quoted_total_kes",order.quoted_total_kes,{...numeric,disabled:locked});
-    const savedPaid=Number(order.verified_payments_kes||0)+Number(order.pending_payments_kes||0);
+    const savedPaid=paymentAmounts(order).paid;
     const amountLocked=locked||Boolean(order.initial_payment_recorded)||savedPaid>0;
-    const amount=field(stack,"Amount Paid (KES)","initial_payment_kes",amountLocked?savedPaid:order.initial_payment_kes,
+    const amount=field(stack,"Amount Paid (recorded KES)","initial_payment_kes",amountLocked?savedPaid:order.initial_payment_kes,
       {...numeric,disabled:amountLocked});
-    const balance=field(stack,"Balance (KES)","",null,{readOnly:true,wide:true});
+    const balance=field(stack,"Balance after recorded payments (KES)","",null,{readOnly:true,wide:true});
     balance.setAttribute("aria-live","polite");
     const indicator=node("small","Pending Verification");
     indicator.className="showroom-pending";

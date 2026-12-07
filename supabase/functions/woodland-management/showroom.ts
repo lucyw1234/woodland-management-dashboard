@@ -19,6 +19,13 @@ const orderAmounts = `
 const shortReference = String.raw`regexp_replace(o.external_order_id,'^(WDL-[0-9]{4}-)0+([0-9]{2,})$','\1\2')`;
 const confirmedTerms = "(o.confirmed_at is not null and o.quoted_total_kes is not null and t.customer_transport_kes is not null) as terms_confirmed";
 const payable = "o.quoted_total_kes+coalesce(t.customer_transport_kes,0)";
+// Ledger totals include pending entries for display, never for payment approval or receipts.
+const recordedAmounts = `b.verified_payments_kes+payment.pending_payments_kes as recorded_payments_kes,
+  ${payable}-b.verified_payments_kes-payment.pending_payments_kes as recorded_balance_kes,
+  case when coalesce(o.initial_payment_kes,0)>0 and not exists(
+    select 1 from woodland.order_payments ip where ip.order_id=o.id
+    and (ip.id=o.initial_payment_id or o.initial_payment_id is null)
+  ) then o.initial_payment_kes else 0 end as unrecorded_initial_payment_kes`;
 const displayStatus = "case when lower(o.status) in ('cancelled','delivered') then lower(o.status) " +
   "when o.operational_status='delivered' then 'delivered' " +
   "when o.sales_type='custom' and o.operational_status='production' and o.fabrication_status='in_progress' then 'fabrication' " +
@@ -32,7 +39,7 @@ const orderList = `
     c.full_name as customer_name,c.phone as customer_phone,coalesce(o.showroom_product,p.name) as product_name,
     coalesce(ss.display_name,s.display_name) as served_by_name,o.quoted_total_kes,t.customer_transport_kes,
     b.verified_payments_kes,payment.pending_payments_kes,${confirmedTerms},
-    ${payable} as total_payable_kes,${payable}-b.verified_payments_kes as balance_kes,
+    ${payable} as total_payable_kes,${payable}-b.verified_payments_kes as balance_kes,${recordedAmounts},
     o.fabric_code,o.fabric_source,o.fabric_quantity,f.display_name as fabric_assignee_name,
     o.updated_at::text as version,
     (select id from woodland.order_attachments a where a.order_id=o.id and a.kind='fabric'
@@ -110,7 +117,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
         select o.*,exists(select 1 from woodland.order_payments p where p.id=o.initial_payment_id and p.order_id=o.id) as initial_payment_recorded,o.updated_at::text as version,c.full_name as customer_name,c.phone as customer_phone,
           m.item_code,b.verified_payments_kes,t.customer_transport_kes,payment.pending_payments_kes,
           coalesce(ss.display_name,s.display_name) as served_by_name,${confirmedTerms},
-          ${payable} as total_payable_kes,${payable}-b.verified_payments_kes as balance_kes
+          ${payable} as total_payable_kes,${payable}-b.verified_payments_kes as balance_kes,${recordedAmounts}
         from woodland.orders o left join woodland.customers c on c.id=o.customer_id
         left join woodland.ready_mades m on m.id=o.ready_made_id
         left join woodland.staff_accounts s on s.id=o.served_by
