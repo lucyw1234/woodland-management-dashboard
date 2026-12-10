@@ -942,8 +942,11 @@ label {
 .product-pages.hide { display: none; }
 
 .showroom-contact,.showroom-gallery { display:flex; flex-wrap:wrap; gap:.5rem; }
+.showroom-contact { flex-wrap:nowrap; }
 .showroom-contact[hidden] { display:none; }
-.showroom-contact a { display:inline-flex; align-items:center; min-height:44px; padding:0 .65rem; }
+.showroom-contact-icon { display:inline-flex; align-items:center; justify-content:center; width:40px; height:40px; min-width:40px; padding:0; border-radius:999px; flex:none; color:var(--burgundy); background:var(--surface); border:1px solid var(--border); text-decoration:none; }
+.showroom-contact-icon:hover { border-color:var(--burgundy); }
+.showroom-contact-icon svg { width:20px; height:20px; }
 .showroom-gallery .showroom-photo { width:clamp(88px,24vw,144px); height:104px; object-fit:contain; }
 .showroom-photo-viewer { max-width:95vw; max-height:95dvh; }
 .showroom-photo-viewer img { display:block; max-width:84vw; max-height:78dvh; object-fit:contain; }

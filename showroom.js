@@ -120,6 +120,11 @@ function normalizedPhone(value="") {
   if (international.startsWith("+254") && !/^\+254[1-9]\d{8}$/.test(international)) return null;
   return international;
 }
+const contactIcons={
+  Call:'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h3l2 5-2.5 1.5a11 11 0 0 0 5 5L14 13l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>',
+  WhatsApp:'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17.5 4 19l1.3-3.5A7.5 7.5 0 1 1 8.3 18Z"/><path d="M9.3 10c0 2.9 2.4 5.3 5.3 5.3.4 0 .8-.5.6-.9l-.3-.9c-.1-.3-.5-.5-.8-.4l-.9.3a4.5 4.5 0 0 1-2.2-2.2l.3-.9c.1-.3 0-.7-.4-.8l-.9-.3c-.4-.2-.9.2-.9.6Z"/></svg>',
+  SMS:'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v10.5H9.5L5 19v-3.5H4Z"/></svg>'
+};
 function contactActions() {
   const actions=node("div");
   actions.className="showroom-contact";
@@ -129,8 +134,12 @@ function contactActions() {
     actions.hidden=!phone;
     if (!phone) return;
     for (const [label,href] of [["Call","tel:"+phone],["WhatsApp","https://wa.me/"+phone.slice(1)],["SMS","sms:"+phone]]) {
-      const link=node("a",label);
+      const link=node("a");
       link.href=href;
+      link.className="showroom-contact-icon";
+      link.title=label;
+      link.setAttribute("aria-label",label+" "+phone);
+      link.innerHTML=contactIcons[label];
       if(label==="WhatsApp"){link.target="_blank";link.rel="noopener noreferrer";}
       actions.append(link);
     }
