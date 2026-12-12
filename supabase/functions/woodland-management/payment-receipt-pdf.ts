@@ -106,8 +106,8 @@ export async function renderPaymentReceipt(snapshot: ReceiptSnapshot, logoPng: U
     ["Approved discount", -discount],
     ["Agreed customer transport charge", transport],
     ["Total order amount", total],
-    ["Previous verified payments", previousPayments],
-    ["Current verified payment", received],
+    ["Previous payments", previousPayments],
+    ["Current payment received", received],
     ["Total amount paid", paid],
   ];
   let y = 408;
@@ -121,13 +121,13 @@ export async function renderPaymentReceipt(snapshot: ReceiptSnapshot, logoPng: U
   box(left, 221, width, 35, burgundy);
   text("OUTSTANDING BALANCE", left + 13, 233, 11, bold, white);
   aligned(currency(total - paid), 232, 15, bold, white);
-  field("PAYMENT METHOD", snapshot.method, left, 196, 245);
+  field("PAYMENT METHOD", ({cash:"Cash",mpesa:"M-Pesa",bank_transfer:"Bank"}[snapshot.method]||snapshot.method), left, 196, 245);
   field("TRANSACTION REFERENCE", snapshot.reference ?? "Not applicable", 310, 196, 240);
   field("PAYMENT PURPOSE", snapshot.purpose, left, 151, 245);
   field("AUTHORIZED RECEIVING STAFF", snapshot.staff, 310, 151, 240);
   if (snapshot.taxInvoice) text("Tax invoice reference: " + snapshot.taxInvoice, left, 109, 10);
   line(94);
-  text("System-generated acknowledgement of verified payment. This is not a tax invoice.", left, 75, 10, regular, muted);
+  text("System-generated payment receipt. This is not a tax invoice.", left, 75, 10, regular, muted);
   text("Thank you for choosing Woodland.", left, 53, 11, bold, burgundy);
   return await doc.save();
 }
