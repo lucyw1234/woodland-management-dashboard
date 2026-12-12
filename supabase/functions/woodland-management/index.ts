@@ -1,4 +1,5 @@
 import { acceptanceQuery, phase2, phase2FinanceEnabled, manualPaymentsEnabled, receiptDeliveryUpdate } from "./phase2.ts";
+import { customerUpdateWorker, customerUpdateResult } from "./customer-updates.ts";
 import { showroom } from "./showroom.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 import postgres from "npm:postgres@3.4.7";
@@ -61,6 +62,8 @@ Deno.serve(async(req)=>{
       return Response.redirect("https://woodland-management-dashboard.vercel.app/",302);
     }
     if(!sql||!BASE||!PUB)return reply({error:"Dashboard backend unavailable"},503);
+    if(action==="customer_update_result")return await customerUpdateResult(req,query,reply,BASE);
+    if(action==="customer_update_worker")return await customerUpdateWorker(req,query,reply,BASE);
     if(action==="phase2_delivery_update")return await receiptDeliveryUpdate(req,query,reply,BASE);
     if(action==="phase2_qa_delivery_update"){
       const [scope]=await query("select 1 from woodland_qa.release_control where singleton and enabled and expires_at>clock_timestamp()");
@@ -107,7 +110,7 @@ Deno.serve(async(req)=>{
     }
     if(req.method==="GET"&&action==="overview"){
       const x=await query("select (select count(*) from woodland.products)::int products,(select count(*) from woodland.leads)::int leads,(select count(*) from woodland.handoff_requests where request_status in ('pending','acknowledged'))::int handoffs");
-      return reply({...x[0],role:me.role,phase2_finance_enabled:phase2Enabled,showroom_manual_payments_enabled:await manualPaymentsEnabled(BASE,query),showroom_orders_enabled:showroomOperationsEnabled && ["owner","manager"].includes(me.role)});
+      return reply({...x[0],role:me.role,phase2_finance_enabled:phase2Enabled,showroom_manual_payments_enabled:await manualPaymentsEnabled(BASE,query),showroom_orders_enabled:showroomOperationsEnabled && ["owner","manager","sales"].includes(me.role)});
     }
     if(req.method==="GET"&&action==="handoffs"){
       const rows=await query("select h.id handoff_id,c.id conversation_id,l.customer_name,c.whatsapp_jid,c.control_state,h.reason,h.assigned_to,h.created_at from woodland.handoff_requests h join woodland.conversations c on c.id=h.conversation_id join woodland.leads l on l.id=c.lead_id where h.request_status in ('pending','acknowledged') order by h.created_at desc limit 60");
