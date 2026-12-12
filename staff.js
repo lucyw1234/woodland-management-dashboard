@@ -1,4 +1,4 @@
-import { bindShowroom, preparePhoto } from "./showroom.js?v=20261212-payments";
+import { bindShowroom, preparePhoto } from "./showroom.js?v=20261212-customer-journey";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 const config = {
     url: "https://xwhxvzlsawfktnezogng.supabase.co",
@@ -1660,7 +1660,7 @@ function selectTab(tab) {
 
 for (const button of document.querySelectorAll("nav button"))
   button.onclick = () => selectTab(button.dataset.tab);
-const showroom = bindShowroom({ api, money, showLegacyOrders, isEnabled: () => showroomOrdersEnabled, financeEnabled: () => showroomManualPaymentsEnabled });
+const showroom = bindShowroom({ api, money, showLegacyOrders, isEnabled: () => showroomOrdersEnabled, financeEnabled: () => showroomManualPaymentsEnabled, role:()=>staffRole });
 for (const id of ["all-attention", "open-conversations", "notifications"])
   $(id).onclick = () => selectTab("handoffs");
 $("nav-open").onclick = () =>
