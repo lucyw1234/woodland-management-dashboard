@@ -105,28 +105,28 @@ export async function customerUpdateWorker(req:Request,query:Query,reply:Reply,b
         values($1,$2,'sending',$3,1) on conflict(receipt_id) do nothing returning receipt_id`,[receipt.id,recipient,attempt]);
       if(!delivery)return await finish("unknown","receipt_send_already_claimed");
       const remaining=snap.subtotal-snap.discount+snap.transport-snap.previousPayments-snap.received;
-      const caption=(test?"TEST ONLY - demonstration, no real money received.\n\n":"")+"Hello "+snap.customer+", thank you for choosing Woodland Furnitures & Interiors. We have received your payment of KES "+money(snap.received)+" for order "+snap.orderNumber+". Your payment receipt is attached. Total paid: KES "+money(snap.previousPayments+snap.received)+". Remaining balance: KES "+money(remaining)+". "+(remaining===0?"Thank you for completing your payment.":"We appreciate your business.");
+      const caption=(test?"TEST ONLY - demonstration, no real money received.\n\n":"")+"Hello "+snap.customer+",\n\nThank you for choosing Woodland Furnitures & Interiors. We have received your payment of KES "+money(snap.received)+" for order "+snap.orderNumber+".\n\nYour payment receipt is attached.\n\nTotal paid: KES "+money(snap.previousPayments+snap.received)+"\nRemaining balance: KES "+money(remaining)+"\n\n"+(remaining===0?"Thank you for completing your payment.":"We appreciate your business.");
       const media=btoa(Array.from(bytes,byte=>String.fromCharCode(byte)).join(""));
       return await prepare("/message/sendMedia/Woodland","POST",{number:recipient,mediatype:"document",mimetype:"application/pdf",media,fileName:"Woodland-Receipt-"+number+".pdf",caption},attempt);
     }
     let recipient;try{recipient=recipientNumber(order.phone);}catch{return await finish("cancelled","invalid_customer_number");}
     if(order.customer_updates_phone!==recipient||String(order.status).toLowerCase()==="cancelled")return await finish("cancelled","permission_or_order_changed");
     const stage=String(order.status).toLowerCase()==="delivered"?"delivered":order.operational_status;
-    const hello="Hello "+order.full_name+", ";
+    const hello="Hello "+order.full_name+",\n\n";
     let message="";
-    if(job.kind==="order")message=hello+"thank you for placing order "+order.external_order_id+" with Woodland Furnitures & Interiors. We look forward to making your space beautiful. Our team will keep you updated.";
+    if(job.kind==="order")message=hello+"Thank you for placing order "+order.external_order_id+" with Woodland Furnitures & Interiors.\n\nWe look forward to making your space beautiful. Our team will keep you updated.";
 
     if(job.kind==="production"){
       if(order.sales_type==="deferred"||stage!=="production")return await finish("cancelled","stage_changed");
-      message=hello+"good news! Your Woodland order "+order.external_order_id+" has moved into production. Our team is working on your furniture and will keep you updated on the next step.";
+      message=hello+"Good news! Your Woodland order "+order.external_order_id+" has moved into production.\n\nOur team is working on your furniture and will keep you updated on the next step.";
     }
     if(job.kind==="reminder"){
       if(order.sales_type==="deferred"||!order.confirmed_at||stage==="delivered"||!order.delivery_date||new Date(order.delivery_date).getTime()!==new Date(job.scheduled_for).getTime()||new Date(order.delivery_date)<=new Date()||!["delivery","collection"].includes(order.handover_method))return await finish("cancelled","schedule_changed");
-      message=hello+"a friendly reminder about Woodland order "+order.external_order_id+". Your "+(order.handover_method==="collection"?"showroom collection":"delivery")+" is scheduled for "+date(order.delivery_date,Boolean(order.scheduled_delivery_time))+". Our team will confirm the final arrangements with you. We look forward to seeing your furniture in your space.";
+      message=hello+"A friendly reminder about Woodland order "+order.external_order_id+".\n\nYour "+(order.handover_method==="collection"?"showroom collection":"delivery")+" is scheduled for "+date(order.delivery_date,Boolean(order.scheduled_delivery_time))+".\n\nOur team will confirm the final arrangements with you. We look forward to seeing your furniture in your space.";
     }
     if(job.kind==="delivered"){
       if(stage!=="delivered")return await finish("cancelled","stage_changed");
-      message=hello+"thank you for shopping with Woodland Furnitures & Interiors. We hope you enjoy your furniture. We would love to hear about your experience. If you have a moment, please leave an honest Google review: "+job.review_url+". Thank you for supporting Woodland.";
+      message=hello+"Thank you for shopping with Woodland Furnitures & Interiors. We hope you enjoy your furniture.\n\nWe would love to hear about your experience. If you have a moment, please leave an honest Google review:\n"+job.review_url+"\n\nThank you for supporting Woodland.";
     }
     if(!message)return await finish("cancelled","unsupported_kind");
     return await prepare("/message/sendText/Woodland","POST",{number:recipient,text:(test?"TEST ONLY - demonstration. No actual furniture order or delivery.\n\n":"")+message});
