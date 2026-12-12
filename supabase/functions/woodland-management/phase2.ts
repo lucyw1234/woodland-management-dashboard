@@ -17,9 +17,9 @@ export function phase2FinanceMode(base: string): "off"|"test"|"production" {
 
 export async function phase2FinanceEnabled(base:string,query:Query):Promise<boolean> {
   const mode=phase2FinanceMode(base);
-  if (mode!=="production") return mode==="test";
-  const [config]=await query("select issuance_enabled from woodland.dashboard_receipt_counter where singleton");
-  return config?.issuance_enabled===true;
+  if(base!==productionUrl)return mode==="test";
+  const [config]=await query("select r.issuance_enabled,c.receipts_enabled from woodland.dashboard_receipt_counter r cross join woodland.customer_update_control c where r.singleton and c.singleton");
+  return config?.issuance_enabled===true && (mode==="production"||config?.receipts_enabled===true);
 }
 
 export async function manualPaymentsEnabled(base:string,query:Query):Promise<boolean> {
@@ -101,8 +101,9 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
     return reply({error:ledgerAction?"Manual payments are disabled":"Official receipts are disabled"},503);
   const isTest=Boolean(acceptance) || phase2FinanceMode(base)==="test";
   const canSend=issuanceEnabled && (acceptance?Boolean(Deno.env.get("WOODLAND_EVOLUTION_KEY") && Deno.env.get("WOODLAND_EVOLUTION_URL")):Deno.env.get("WOODLAND_PHASE2_WHATSAPP_ENABLED")==="true");
-  if (!["owner","manager"].includes(me.role)) return reply({error:"Owner or Manager access required"},403);
+  if (!["owner","manager","sales"].includes(me.role)) return reply({error:"Owner or Manager access required"},403);
   if (req.method==="GET" && action==="phase2_receipts") {
+    if(me.role==="sales")return reply({error:"Manager access required for all receipts"},403);
     const needle=(url.searchParams.get("q")||"").trim().slice(0,160);
     const receipts=await query(`select r.id,r.receipt_number,r.generated_at,p.amount_kes,o.external_order_id,
       r.phase2_snapshot->>'customer' as customer,j.state as delivery_state
@@ -120,17 +121,17 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
   if (req.method==="GET" && action==="phase2_history") {
     const rows=await query(`
       select p.id,p.amount_kes,p.paid_at,p.purpose,p.payment_method,p.request_reference,p.verification_status,
-        r.id as receipt_id,r.receipt_number,r.status as receipt_status,
+        p.recorded_by=$2 as own_payment, r.id as receipt_id,r.receipt_number,r.status as receipt_status,
         case when j.state='sending' and j.updated_at<now()-interval '2 minutes' then 'unknown' else j.state end as delivery_state
       from woodland.order_payments p left join woodland.receipts r on r.payment_id=p.id and r.phase2_snapshot is not null
       left join woodland.receipt_delivery_jobs j on j.receipt_id=r.id
-      where p.order_id=$1 and p.recorded_by is not null order by p.paid_at,p.id`,[id]);
-    return reply({payments:rows,can_approve:me.role==="owner",can_verify:me.role==="owner" && (Boolean(acceptance) || await manualPaymentVerificationEnabled(base,query)),can_issue:issuanceEnabled,can_resend:me.role==="owner",
+      where p.order_id=$1 and p.recorded_by is not null order by p.paid_at,p.id`,[id,me.id]);
+    return reply({payments:rows,can_approve:me.role==="owner",can_verify:Boolean(acceptance) || await manualPaymentVerificationEnabled(base,query),can_issue:issuanceEnabled,can_resend:me.role==="owner",
       can_send:canSend});
   }
   if (req.method==="GET" && action==="phase2_download") {
     const [receipt]=await query(`select document_url from woodland.receipts
-      where id=$1 and status='issued' and document_provider='woodland-private' and phase2_snapshot is not null`,[id]);
+      where id=$1 and ($2::boolean or approved_by=$3) and status='issued' and document_provider='woodland-private' and phase2_snapshot is not null`,[id,me.role!=="sales",me.id]);
     if (!receipt) return reply({error:"Receipt PDF unavailable"},404);
     const {data,error}=await storage().createSignedUrl(receipt.document_url,90,{download:true});
     return error?reply({error:"Receipt PDF unavailable"},502):reply({url:data.signedUrl});
@@ -146,7 +147,7 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
       return reply({error:"Only the fictional acceptance order is available"},404);
     if (action==="phase2_payment") {
       if(data.operation==="verify"){
-        if(me.role!=="owner") return reply({error:"Owner verification required"},403);
+        if(acceptance&&me.role!=="owner") return reply({error:"Owner verification required"},403);
         if(!acceptance && !(await manualPaymentVerificationEnabled(base,query))) return reply({error:"Production payment verification is disabled"},503);
       }
       const statement = acceptance ? "select woodland.phase2_payment($1,$2,$3::text::jsonb) result"
@@ -186,6 +187,7 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
       }
     }
     if (action==="phase2_send") {
+      if(me.role==="sales")return reply({error:"Manager authorization required for manual sending"},403);
       if (data.resend===true && me.role!=="owner") return reply({error:"Owner authorization is required to resend"},403);
       if (!canSend) return reply({error:"Receipt WhatsApp delivery is disabled"},503);
       const [receipt]=await query(`select r.receipt_number,r.document_url,r.phase2_snapshot,c.phone
@@ -228,7 +230,7 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
     return reply({error:"Unknown finance action"},404);
   } catch(error) {
     const failure=error as {code?:string,message?:string};
-    if (failure.code==="42501") return reply({error:"Owner approval is required"},403);
+    if (failure.code==="42501") return reply({error:failure.message||"Staff permission required"},403);
     if (failure.code==="40001") return reply({error:"The receipt number was taken by another request. Generate again."},409);
     if (failure.code==="P0001") return reply({error:failure.message},409);
     if (["22P02","22007","22008","23505"].includes(failure.code||"")) return reply({error:"Check the submitted payment or receipt details"},400);
