@@ -1,5 +1,7 @@
 const types = {custom:"Custom / New Order",ready_made:"Ready-Made Order Draft",repair:"Repair Request"};
 const sources = {walk_in:"Walk-in",online:"Online",returning:"Returning Customer",referral:"Referral",other:"Other"};
+const paymentMethods = {cash:"Cash",mpesa:"M-Pesa",bank_transfer:"Bank"};
+const paymentMethodLabel = value => ({...paymentMethods,other:"Other approved method"})[value] || value;
 const transport = {free:"Free Delivery",client:"Client Pays Transport",shared:"Shared Transport, 50/50"};
 const statuses = {draft:"Draft",received:"Received","in production":"In Production",ready:"Ready",delivered:"Delivered",cancelled:"Cancelled"};
 
@@ -120,6 +122,31 @@ function normalizedPhone(value="") {
   if (international.startsWith("+254") && !/^\+254[1-9]\d{8}$/.test(international)) return null;
   return international;
 }
+function contactIcon(label) {
+  const ns="http://www.w3.org/2000/svg";
+  const svg=document.createElementNS(ns,"svg");
+  svg.setAttribute("viewBox","0 0 24 24");
+  svg.setAttribute("width","22");
+  svg.setAttribute("height","22");
+  svg.setAttribute("aria-hidden","true");
+  svg.setAttribute("focusable","false");
+  const path=document.createElementNS(ns,"path");
+  const paths={
+    Call:"M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.2 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.35 1.9.69 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.69A2 2 0 0 1 22 16.92z",
+    WhatsApp:"M12 2a10 10 0 0 0-8.64 15.04L2 22l5.1-1.33A10 10 0 1 0 12 2zm-3.4 5.1c.25-.2.6-.3.9-.3h.5l1.2 2.8-.8 1.1c.7 1.4 2 2.6 3.5 3.2l1-1.1 2.6 1.3c.2.1.4.4.3.7-.3 1.4-1 2-2.4 2-2.3-.1-5-1.7-6.8-3.6-1.5-1.7-2.5-4.3-1-6.1z",
+    SMS:"M20 3H4a2 2 0 0 0-2 2v13l4-4h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z M6 7h12 M6 10h9"
+  };
+  path.setAttribute("d",paths[label]);
+  path.setAttribute("fill",label==="WhatsApp"?"currentColor":"none");
+  if(label!=="WhatsApp") {
+    path.setAttribute("stroke","currentColor");
+    path.setAttribute("stroke-width","1.75");
+    path.setAttribute("stroke-linecap","round");
+    path.setAttribute("stroke-linejoin","round");
+  }
+  svg.append(path);
+  return svg;
+}
 function contactActions() {
   const actions=node("div");
   actions.className="showroom-contact";
@@ -129,8 +156,11 @@ function contactActions() {
     actions.hidden=!phone;
     if (!phone) return;
     for (const [label,href] of [["Call","tel:"+phone],["WhatsApp","https://wa.me/"+phone.slice(1)],["SMS","sms:"+phone]]) {
-      const link=node("a",label);
+      const link=node("a");
       link.href=href;
+      link.setAttribute("aria-label",label);
+      link.title=label;
+      link.append(contactIcon(label));
       if(label==="WhatsApp"){link.target="_blank";link.rel="noopener noreferrer";}
       actions.append(link);
     }
@@ -307,9 +337,6 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       ["Total payable"+qualifier,order.total_payable_kes],
       ["Amount paid (recorded)",paymentAmounts(order).paid],
       ["Balance after recorded payments"+qualifier,paymentAmounts(order).balance],
-      ["Amount paid (verified)",order.verified_payments_kes],
-      ["Pending verification",order.pending_payments_kes],
-      ["Balance after verified payments"+qualifier,order.balance_kes],
       ...(Number(order.unrecorded_initial_payment_kes)>0?[["Saved amount not yet recorded",order.unrecorded_initial_payment_kes]]:[])
     ]) summary.append(node("dt",label),node("dd",money(value,"—")));
     return summary;
@@ -326,11 +353,11 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     return {verified,pending,paid,balance};
   }
   function paymentColumns(order) {
-    const {verified,pending,paid,balance}=paymentAmounts(order);
+    const {paid,balance}=paymentAmounts(order);
     const legacy=Number(order.unrecorded_initial_payment_kes||0);
     const format=value=>value==null?"—":currency.format(Number(value));
     const status=node("div",paid===0?(legacy>0?"Not recorded":"Unpaid"):balance!=null&&balance<=0
-      ?(pending>0?"Fully recorded":"Paid"):balance==null?"Recorded":"Partial");
+      ?"Paid":balance==null?"Recorded":"Partial");
     const detail=(parent,label)=>{
       const line=node("small",label);
       line.className="showroom-pending";
@@ -338,11 +365,6 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     };
     const amountCell=node("div",format(paid));
     const balanceCell=node("div",format(balance));
-    if(pending>0) {
-      detail(status,"Pending Verification");
-      detail(amountCell,"Verified: "+format(verified));
-      detail(balanceCell,"Verified balance: "+format(order.balance_kes));
-    }
     if(legacy>0) detail(status,"Saved amount not recorded: KES "+format(legacy));
     return [format(order.total_payable_kes),amountCell,balanceCell,status];
   }
@@ -404,9 +426,9 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       const rows=data.orders;
       if (!rows.length) results.replaceChildren(node("p","No matching orders."));
       else if (view==="fabric") results.replaceChildren(table(
-        ["Order","Customer","Product","Colour","Fabric code","Supplier","Photo","Quantity","Purchase status"],
+        ["Order","Customer","Product","Colour","Fabric code","Supplier","Photo","Purchase status"],
         rows.map(r=>[orderButton(r),r.customer_name,r.product_name,r.colour,r.fabric_code,r.fabric_source,
-          r.fabric_photo?photo(r.fabric_photo,"View fabric",true):"—",r.fabric_quantity,
+          r.fabric_photo?photo(r.fabric_photo,"View fabric",true):"—",
           button("Mark purchased",async (event)=>{
             const control=event.currentTarget;
             control.disabled=true;
@@ -414,22 +436,22 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
             catch(error){control.disabled=false;results.prepend(node("p",errorText(error)));}
           })])));
       else if (view==="frames") results.replaceChildren(table(
-        ["Order","Furniture","Frame Description","Frame work","Inspiration photos"],
+        ["Order","Customer","Furniture","Frame Description","Frame work","Inspiration photos","Served by"],
         rows.map(r=>{
           const gallery=node("div");
           gallery.className="showroom-gallery";
           for(const id of r.inspiration_photos||[]) gallery.append(photo(id,"Inspiration photograph"));
-          return [orderButton(r),r.product_name,r.frame,workLabels[r.frame_work_status],gallery];
+          return [orderButton(r),r.customer_name,r.product_name,r.frame,workLabels[r.frame_work_status],gallery,r.served_by_name];
         })));
       else if(view==="installments") results.replaceChildren(table(
-        ["Order and payment history","Customer","Furniture",...financialColumns,"Verified deposit","Verified payment progress","Agreed period","Next instalment"],
+        ["Order and payment history","Customer","Furniture",...financialColumns,"Deposit (recorded)","Payment progress (recorded)","Agreed period","Next instalment"],
         rows.map(r=>{
           const payable=Number(r.total_payable_kes);
-          const paid=Number(r.verified_payments_kes);
+          const paid=paymentAmounts(r).paid;
           const progress=payable>0?Math.min(100,Math.round(100*paid/payable)):null;
-          const progressLabel=progress===null?"—":progress===100&&r.terms_confirmed&&Number(r.balance_kes)===0?
+          const progressLabel=progress===null?"—":progress===100&&paymentAmounts(r).balance===0?
             "100% · Fully paid":progress+"%";
-          return [orderButton(r),r.customer_name,r.product_name,...paymentColumns(r),money(r.verified_deposit_kes),progressLabel,r.instalment_period,r.next_instalment_date];
+          return [orderButton(r),r.customer_name,r.product_name,...paymentColumns(r),money(r.recorded_deposit_kes??r.verified_deposit_kes),progressLabel,r.instalment_period,r.next_instalment_date];
         }),[3,4,5,7]));
       else results.replaceChildren(table(
         ["Order","Customer","Product",...financialColumns,"Status","Delivery arrangement","Expected delivery","Served by"],
@@ -607,21 +629,21 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       {...numeric,disabled:amountLocked});
     const balance=field(stack,"Balance after recorded payments (KES)","",null,{readOnly:true,wide:true});
     balance.setAttribute("aria-live","polite");
-    const indicator=node("small","Pending Verification");
-    indicator.className="showroom-pending";
-    stack.append(indicator);
     const metadata=node("div");
     metadata.className="showroom-fields showroom-wide";
     pricing.append(metadata);
-    const method=field(metadata,"Payment method","initial_method",null,
-      {choices:{mpesa:"M-Pesa",cash:"Cash",bank_transfer:"Bank transfer",other:"Other approved method"}});
+    const recordedMethods=Array.isArray(order.recorded_payment_methods)?order.recorded_payment_methods:[];
+    const savedMethodLabel=recordedMethods.map(paymentMethodLabel).join(", ");
+    const method=amountLocked
+      ? field(metadata,"Payment method","",savedMethodLabel||"No payment method recorded",{readOnly:true,wide:true})
+      : field(metadata,"Payment method","initial_method",null,{choices:paymentMethods,wide:true});
     const reference=field(metadata,"Transaction reference","initial_reference",null,
-      {maxLength:120,pattern:"[A-Za-z0-9][A-Za-z0-9._/\\-]{2,119}"});
+      {maxLength:120,pattern:"[A-Za-z0-9][A-Za-z0-9._\\x2F\\x2D]{2,119}",wide:true});
     const arrangement=field(pricing,"Payment arrangement","payment_arrangement",order.payment_arrangement||"full",
-      {choices:{full:"Full Payment",installments:"Installments (Lipa Mdogo Mdogo)"},required:true,disabled:locked});
+      {choices:{deposit:"Deposit",full:"Full Payment",installments:"Installments (Lipa Mdogo Mdogo)"},required:true,disabled:locked});
     const period=field(pricing,"Agreed instalment period","instalment_period",order.instalment_period,{maxLength:120,disabled:locked});
     const next=field(pricing,"Next instalment date","next_instalment_date",order.next_instalment_date,{type:"date",disabled:locked});
-    const updatePlan=()=>{for(const control of [period,next]) control.parentElement.hidden=arrangement.value!=="installments";};
+    const updatePlan=()=>{for(const control of [period,next]) {control.parentElement.hidden=arrangement.value!=="installments";control.disabled=locked||arrangement.value!=="installments";}};
     arrangement.addEventListener("change",updatePlan);
     updatePlan();
 
@@ -635,12 +657,13 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     const cents=value=>Math.round(value*100);
     const updatePayment=()=>{
       const entered=amountLocked?savedPaid:(amount.valueAsNumber||0);
-      const pending=Number(order.pending_payments_kes||0)>0 || (!amountLocked&&entered>0);
-      indicator.hidden=!pending;
-      metadata.hidden=amountLocked||entered<=0;
-      method.disabled=reference.disabled=metadata.hidden;
-      method.required=!metadata.hidden;
-      reference.required=!metadata.hidden&&Boolean(method.value)&&method.value!=="cash";
+      method.disabled=amountLocked;
+      method.required=!amountLocked&&entered>0;
+      const showReference=!amountLocked&&Boolean(method.value)&&method.value!=="cash";
+      reference.parentElement.hidden=!showReference;
+      reference.disabled=!showReference||entered<=0;
+      reference.required=showReference&&entered>0;
+      if(!showReference) reference.value="";
       fee.required=["client","shared"].includes(agreement.value);
       const transportFee=cents(fee.valueAsNumber||0);
       const due=cents(price.valueAsNumber||0)+(agreement.value==="client"?transportFee:
@@ -652,6 +675,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       balance.value=price.value===""?"":currency.format(outstanding/100);
     };
     pricing.addEventListener("input",updatePayment);
+    method.addEventListener("change",updatePayment);
     transportFields.addEventListener("input",updatePayment);
     updatePayment();
 
@@ -815,6 +839,9 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       for(const key of ["production_ready","fabric_required","fabric_bought"])if(form.elements.namedItem(key))data[key]=Boolean(data[key]);
       if(!data.fabric_required)for(const key of ["fabric_code","fabric_source"])data[key]=null;
       if(locked){delete data.customer_id;delete data.ready_made_id;}
+      if(!amountLocked&&Number(data.initial_payment_kes||0)<=0){delete data.initial_method;delete data.initial_reference;}
+      if(data.initial_method==="cash")delete data.initial_reference;
+      if(!locked&&data.payment_arrangement!=="installments"){data.instalment_period=null;data.next_instalment_date=null;}
       await run(async()=>{
         const details={...data,id,sales_type:type,customer_specifications:specification};
         const serialized=JSON.stringify(Object.entries(details).sort());
@@ -923,9 +950,10 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         };
         if(!acceptance) amount.addEventListener("input",showProjected);
         if(!acceptance) showProjected();
-        const method=field(groupFields,"Method","method",null,{choices:{mpesa:"M-Pesa",cash:"Cash",bank_transfer:"Bank transfer",other:"Other approved method"},required:true});
+        const method=field(groupFields,"Payment method","method",null,{choices:paymentMethods,required:true});
         const reference=field(groupFields,"Transaction reference","reference",null,{maxLength:120});
-        method.onchange=()=>{reference.required=method.value!=="cash";};
+        method.onchange=()=>{const visible=Boolean(method.value)&&method.value!=="cash";reference.parentElement.hidden=!visible;reference.disabled=!visible;reference.required=visible;if(!visible)reference.value="";};
+        method.onchange();
         field(groupFields,"Notes","notes",null,{textarea:true,maxLength:1000});
         const submit=node("button","Save pending payment");
         submit.type="submit";
