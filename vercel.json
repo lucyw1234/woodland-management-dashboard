@@ -33,5 +33,18 @@
         }
       ]
     }
+  ],
+  "redirects": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "app.woodlandfurnitures.shop"
+        }
+      ],
+      "destination": "/staff.html",
+      "permanent": false
+    }
   ]
 }
