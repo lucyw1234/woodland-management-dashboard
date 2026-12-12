@@ -989,3 +989,12 @@ label {
 .photo-pending-removal .edit-product-photo {opacity:.4}
 .pending-product-photo {display:flex;align-items:center;justify-content:space-between;gap:6px;margin:5px 0;overflow-wrap:anywhere}
 #product-counts {margin:8px 0 12px}
+
+/* Installable web app controls; existing dashboard layout is unchanged. */
+.pwa-install-button[hidden] { display: none !important; }
+.profile .pwa-install-button { width: 100%; margin-bottom: 8px; white-space: nowrap; }
+#woodland-install-help { width: min(92vw, 420px); max-width: calc(100vw - 2rem); max-height: 85vh; overflow: auto; padding: 24px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+#woodland-install-help::backdrop { background: #29211f88; }
+#woodland-install-help h2 { margin: 0 0 12px; }
+#woodland-install-help p { line-height: 1.5; }
+#woodland-install-help form { margin-top: 16px; }

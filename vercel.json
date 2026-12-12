@@ -1,1 +1,37 @@
-{"version":2,"rewrites":[{"source":"/api/woodland","destination":"https://xwhxvzlsawfktnezogng.supabase.co/functions/v1/woodland-management"},{"source":"/oauth/consent","destination":"/oauth-consent.html"}]}
+{
+  "version": 2,
+  "rewrites": [
+    {
+      "source": "/api/woodland",
+      "destination": "https://xwhxvzlsawfktnezogng.supabase.co/functions/v1/woodland-management"
+    },
+    {
+      "source": "/oauth/consent",
+      "destination": "/oauth-consent.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/woodland.webmanifest",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/manifest+json; charset=utf-8"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/woodland-sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
+    }
+  ]
+}

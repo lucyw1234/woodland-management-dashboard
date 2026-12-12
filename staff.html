@@ -4,7 +4,13 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Woodland Management</title>
-    <link rel="stylesheet" href="staff.css" />
+    <meta name="theme-color" content="#570c20" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Woodland" />
+    <link rel="manifest" href="/woodland.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/woodland-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/woodland-apple-180.png" />
+    <link rel="stylesheet" href="staff.css?v=20261212-pwa" />
   </head>
   <body>
     <main>
@@ -41,6 +47,7 @@
         ><button id="register" type="button">Create staff login</button
         ><button id="forgot-password" type="button">Forgot password?</button>
         <button id="signin-google" type="button">Continue with Google</button>
+        <button type="button" class="pwa-install-button" hidden>Install Woodland app</button>
         <p class="muted">
           Use your approved staff email and create your own password (at least
           12 characters). You may be asked to verify your email before signing
@@ -266,6 +273,7 @@
                 </summary>
                 <div>
                   <p id="profile-role">Staff</p>
+                  <button type="button" class="pwa-install-button" hidden>Install Woodland app</button>
                   <button type="button" id="logout">Sign out</button>
                 </div>
               </details>
@@ -813,6 +821,16 @@
         </div>
       </section>
     </main>
+    <dialog id="woodland-install-help" aria-labelledby="woodland-install-title">
+      <h2 id="woodland-install-title">Install Woodland</h2>
+      <p>Open Woodland directly from your home screen or desktop.</p>
+      <p id="woodland-install-instructions"></p>
+      <p class="muted">Use your existing staff login. Internet access is required for live orders and payments.</p>
+      <form method="dialog">
+        <button class="primary" value="close">Got it</button>
+      </form>
+    </dialog>
+    <script defer src="/woodland-install.js?v=20261212-pwa"></script>
     <script type="module" src="staff.js?v=20261212-whatsapp-business"></script>
   </body>
 </html>
