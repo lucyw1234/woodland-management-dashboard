@@ -48,13 +48,25 @@ export async function customerUpdateWorker(req:Request,query:Query,reply:Reply,b
       from woodland.orders o join woodland.customers c on c.id=o.customer_id where o.id=$1`,[job.order_id]))[0];
     let order=await readOrder();
     if(!order)return await finish("cancelled","order_missing");
+    const [test]=await query("select actor_id,recipient,expires_at from woodland.live_receipt_test_orders where order_id=$1",[job.order_id]);
+    if(test && (job.kind!=="receipt" || String(test.actor_id)!==String(job.actor_id) || new Date(test.expires_at)<=new Date() || test.recipient!==order.customer_updates_phone || recipientNumber(order.phone)!==test.recipient))return await finish("cancelled","live_test_scope_invalid");
     if(job.kind==="receipt"){
       const [payment]=await query("select id from woodland.order_payments where id=$1 and order_id=$2 and verification_status='verified' and verified_by=$3",[job.payment_id,job.order_id,job.actor_id]);
       if(!payment)return await finish("cancelled","payment_not_confirmed");
       const [{result:receipt}]=await query("select woodland.phase2_prepare_receipt($1,$2) result",[job.actor_id,job.payment_id]);
       const snap=receipt.snapshot;
       let number=receipt.number,bytes:Uint8Array|undefined;
-      if(receipt.status!=="issued"){
+      if(receipt.status!=="issued" && test){
+        const proposed="TEST-WDL-RCP-"+String(receipt.id).replaceAll("-","").slice(0,12).toUpperCase();
+        const pdf=await renderPaymentReceipt({...snap,receiptNumber:proposed},logoPng,true);
+        const path=receipt.id+"/"+proposed+"/"+crypto.randomUUID()+".pdf";
+        const uploaded=await bucket.upload(path,pdf,{contentType:"application/pdf",upsert:false});
+        if(uploaded.error)return await finish("failed","sample_pdf_upload_failed");
+        const [issued]=await query("select woodland.finalize_live_test_receipt($1,$2,$3) number",[job.actor_id,receipt.id,path]);
+        number=issued.number;
+        if(number!==proposed)throw new Error("Unexpected sample number");
+        bytes=pdf;
+      }else if(receipt.status!=="issued"){
         for(let tries=0;tries<4;tries++){
           const [counter]=await query("select next_number::text from woodland.dashboard_receipt_counter where singleton and issuance_enabled");
           if(!counter?.next_number)return await finish("failed","receipt_issuance_disabled");
@@ -75,6 +87,7 @@ export async function customerUpdateWorker(req:Request,query:Query,reply:Reply,b
         }
       }
       if(!number)return await finish("failed","number_conflict");
+      if(test&&!String(number).startsWith("TEST-WDL-RCP-"))return await finish("failed","sample_number_invalid");
       order=await readOrder();
       let recipient;
       try{recipient=recipientNumber(order.phone);}catch{return await finish("issued_only","invalid_customer_number");}
@@ -92,7 +105,7 @@ export async function customerUpdateWorker(req:Request,query:Query,reply:Reply,b
         values($1,$2,'sending',$3,1) on conflict(receipt_id) do nothing returning receipt_id`,[receipt.id,recipient,attempt]);
       if(!delivery)return await finish("unknown","receipt_send_already_claimed");
       const remaining=snap.subtotal-snap.discount+snap.transport-snap.previousPayments-snap.received;
-      const caption="Hello "+snap.customer+", thank you for choosing Woodland Furnitures & Interiors. We have received your payment of KES "+money(snap.received)+" for order "+snap.orderNumber+". Your payment receipt is attached. Total paid: KES "+money(snap.previousPayments+snap.received)+". Remaining balance: KES "+money(remaining)+". "+(remaining===0?"Thank you for completing your payment.":"We appreciate your business.");
+      const caption=(test?"TEST ONLY - demonstration, no real money received.\n\n":"")+"Hello "+snap.customer+", thank you for choosing Woodland Furnitures & Interiors. We have received your payment of KES "+money(snap.received)+" for order "+snap.orderNumber+". Your payment receipt is attached. Total paid: KES "+money(snap.previousPayments+snap.received)+". Remaining balance: KES "+money(remaining)+". "+(remaining===0?"Thank you for completing your payment.":"We appreciate your business.");
       const media=btoa(Array.from(bytes,byte=>String.fromCharCode(byte)).join(""));
       return await prepare("/message/sendMedia/Woodland","POST",{number:recipient,mediatype:"document",mimetype:"application/pdf",media,fileName:"Woodland-Receipt-"+number+".pdf",caption},attempt);
     }
