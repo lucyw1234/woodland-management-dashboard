@@ -44,12 +44,12 @@ export async function customerUpdateWorker(req:Request,query:Query,reply:Reply,b
       if(downloaded.error||removed.error||!downloaded.data||downloaded.data.size!==pdf.length)return await finish("failed","storage_roundtrip_failed");
       return await prepare("/instance/connectionState/Woodland","GET",null);
     }
-    const readOrder=async()=> (await query(`select o.id,o.external_order_id,o.sales_type,o.status,o.operational_status,o.customer_updates_phone,o.delivery_date,o.scheduled_delivery_time,o.handover_method,o.confirmed_at,c.full_name,c.phone
+    const readOrder=async()=> (await query(`select o.id,o.external_order_id,o.showroom_product,o.sales_type,o.status,o.operational_status,o.customer_updates_phone,o.delivery_date,o.scheduled_delivery_time,o.handover_method,o.confirmed_at,c.full_name,c.phone
       from woodland.orders o join woodland.customers c on c.id=o.customer_id where o.id=$1`,[job.order_id]))[0];
     let order=await readOrder();
     if(!order)return await finish("cancelled","order_missing");
     const [test]=await query("select actor_id,recipient,expires_at from woodland.live_receipt_test_orders where order_id=$1",[job.order_id]);
-    if(test && (job.kind!=="receipt" || String(test.actor_id)!==String(job.actor_id) || new Date(test.expires_at)<=new Date() || test.recipient!==order.customer_updates_phone || recipientNumber(order.phone)!==test.recipient))return await finish("cancelled","live_test_scope_invalid");
+    if(test && (!["receipt","production","reminder","delivered"].includes(job.kind) || (job.kind==="receipt" && String(test.actor_id)!==String(job.actor_id)) || !String(order.showroom_product).startsWith("TEST - ") || new Date(test.expires_at)<=new Date() || test.recipient!==order.customer_updates_phone || recipientNumber(order.phone)!==test.recipient))return await finish("cancelled","live_test_scope_invalid");
     if(job.kind==="receipt"){
       const [payment]=await query("select id from woodland.order_payments where id=$1 and order_id=$2 and verification_status='verified' and verified_by=$3",[job.payment_id,job.order_id,job.actor_id]);
       if(!payment)return await finish("cancelled","payment_not_confirmed");
@@ -129,7 +129,7 @@ export async function customerUpdateWorker(req:Request,query:Query,reply:Reply,b
       message=hello+"thank you for shopping with Woodland Furnitures & Interiors. We hope you enjoy your furniture. We would love to hear about your experience. If you have a moment, please leave an honest Google review: "+job.review_url+". Thank you for supporting Woodland.";
     }
     if(!message)return await finish("cancelled","unsupported_kind");
-    return await prepare("/message/sendText/Woodland","POST",{number:recipient,text:message});
+    return await prepare("/message/sendText/Woodland","POST",{number:recipient,text:(test?"TEST ONLY - demonstration. No actual furniture order or delivery.\n\n":"")+message});
   }catch{
     return await finish(sendStarted?"unknown":"failed",sendStarted?"send_result_unresolved":"worker_failed_before_send");
   }
