@@ -605,7 +605,7 @@ Deno.serve(async(req)=>{
           const publicUrl=service.storage.from("woodland-approved-product-photos").getPublicUrl(target).data.publicUrl;
           publicUrls.push(publicUrl);
         }
-        const approved=await query("update woodland.products set catalog_approved=true,ai_visible=true,published_image_urls=case when jsonb_typeof($2::jsonb)='string' then ($2::jsonb #>> '{}')::jsonb else $2::jsonb end,verified_at=now(),updated_at=now() where id=$1::uuid and updated_at=$3::timestamptz and not catalog_approved returning id",[pid,JSON.stringify(publicUrls),product.version]);
+        const approved=await query("update woodland.products set catalog_approved=true,ai_visible=true,published_image_urls=case when jsonb_typeof($2::jsonb)='string' then ($2::jsonb #>> '{}')::jsonb else $2::jsonb end,verified_at=now(),updated_at=now() where id=$1::uuid and updated_at=$3::text::timestamptz and not catalog_approved returning id",[pid,JSON.stringify(publicUrls),product.version]);
         if(!approved.length)return await abortPublication("Product changed during approval. Refresh and approve the latest draft.",409);
         await query("insert into woodland.product_approval_audit(product_id,staff_id,approval_basis,price_at_approval) values($1::uuid,$2::uuid,$3,$4)",[pid,me.id,delegatedTestApproval?"Owner price and test approval confirmed by manager":"Owner dashboard approval",product.starting_price_kes]);
         return reply({ok:true,images_published:publicUrls.length});
