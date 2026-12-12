@@ -39,13 +39,15 @@ const orderList = `
     c.full_name as customer_name,c.phone as customer_phone,coalesce(o.showroom_product,p.name) as product_name,
     coalesce(ss.display_name,s.display_name) as served_by_name,o.quoted_total_kes,t.customer_transport_kes,
     b.verified_payments_kes,payment.pending_payments_kes,${confirmedTerms},
+    (select coalesce(array_agg(distinct payment_method order by payment_method) filter (where payment_method is not null),array[]::text[]) from woodland.order_payments where order_id=o.id and verification_status in ('verified','pending')) as recorded_payment_methods,
     ${payable} as total_payable_kes,${payable}-b.verified_payments_kes as balance_kes,${recordedAmounts},
     o.fabric_code,o.fabric_source,o.fabric_quantity,f.display_name as fabric_assignee_name,
     o.updated_at::text as version,
     (select id from woodland.order_attachments a where a.order_id=o.id and a.kind='fabric'
       order by created_at desc,id limit 1) as fabric_photo,
     (select array_agg(id order by created_at,id) from woodland.order_attachments a where a.order_id=o.id and a.kind='inspiration') as inspiration_photos,
-    (select coalesce(sum(amount_kes),0) from woodland.order_payments where order_id=o.id and purpose='deposit' and verification_status='verified') as verified_deposit_kes
+    (select coalesce(sum(amount_kes),0) from woodland.order_payments where order_id=o.id and purpose='deposit' and verification_status='verified') as verified_deposit_kes,
+    (select coalesce(sum(amount_kes),0) from woodland.order_payments where order_id=o.id and purpose='deposit' and verification_status in ('verified','pending')) as recorded_deposit_kes
   from woodland.orders o ${orderAmounts}
   left join woodland.customers c on c.id=o.customer_id
   left join woodland.products p on p.id=o.product_id
@@ -117,6 +119,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
         select o.*,exists(select 1 from woodland.order_payments p where p.id=o.initial_payment_id and p.order_id=o.id) as initial_payment_recorded,o.updated_at::text as version,c.full_name as customer_name,c.phone as customer_phone,
           m.item_code,b.verified_payments_kes,t.customer_transport_kes,payment.pending_payments_kes,
           coalesce(ss.display_name,s.display_name) as served_by_name,${confirmedTerms},
+          (select coalesce(array_agg(distinct payment_method order by payment_method) filter (where payment_method is not null),array[]::text[]) from woodland.order_payments where order_id=o.id and verification_status in ('verified','pending')) as recorded_payment_methods,
           ${payable} as total_payable_kes,${payable}-b.verified_payments_kes as balance_kes,${recordedAmounts}
         from woodland.orders o left join woodland.customers c on c.id=o.customer_id
         left join woodland.ready_mades m on m.id=o.ready_made_id
