@@ -1,4 +1,4 @@
-const types = {custom:"Custom / New Order",ready_made:"Ready-Made Order Draft",repair:"Repair Request"};
+const types = {custom:"Custom / New Order",ready_made:"Ready-Made Order",repair:"Repair Request",deferred:"Deferred Production (on hold)"};
 const sources = {walk_in:"Walk-in",online:"Online",returning:"Returning Customer",referral:"Referral",other:"Other"};
 const paymentMethods = {cash:"Cash",mpesa:"M-Pesa",bank_transfer:"Bank"};
 const paymentMethodLabel = value => ({...paymentMethods,other:"Other approved method"})[value] || value;
@@ -259,7 +259,7 @@ function lookup(parent,label,name,initial,search,format) {
   return {select,shell,recordsById};
 }
 
-export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,financeEnabled=()=>false}) {
+export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,financeEnabled=()=>false,role=()=>""}) {
   const unavailable = "Showroom Orders is unavailable for this session.";
   const api = (action, data) => {
     if (!isEnabled()) return Promise.reject(new Error(unavailable));
@@ -370,8 +370,9 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
   }
   function quickStatus(row) {
     const current=row.display_status||row.status;
+    if(row.sales_type==="deferred")return "On hold";
     const label=lifecycleLabels[current]||status(current);
-    if(!row.sales_type||["delivered","cancelled"].includes(current)) return label;
+    if(role()==="sales"||!row.sales_type||["delivered","cancelled"].includes(current)) return label;
     const select=node("select");
     select.setAttribute("aria-label","Order status for "+(shortOrderReference(row.external_order_id)||row.id));
     select.style.minWidth="145px";
@@ -385,7 +386,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     select.onchange=async()=>{
       const stage=select.value;
       if(stage===current)return;
-      if(stage==="delivered"&&!window.confirm("Confirm this order has actually been delivered or collected by the customer. This does not verify payment.")){
+      if(stage==="delivered"&&!window.confirm("Confirm this order has actually been delivered or collected by the customer.")){
         select.value=current;return;
       }
       select.disabled=true;
@@ -536,11 +537,13 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     const id=order.id || (enabled ? crypto.randomUUID() : null);
     const locked=Boolean(order.id && order.status!=="draft");
     const closed=locked;
+    const deferred=type==="deferred";
     const staffOptions=Object.fromEntries(staff.showroom_staff.map(person=>[person.id,person.display_name]));
  
     const specs=order.customer_specifications || {};
     byId("showroom-dialog-title").textContent=shortOrderReference(order.external_order_id) || types[type];
     editor.replaceChildren();
+    if(deferred) editor.append(node("p","Paid in full, production on hold. Do not start production or schedule delivery until Woodland agrees on the customer journey."));
     if (order.id) editor.append(node("p",types[type]+" · "+status(order.status)+" · Created "+nairobi(order.created_at,true)));
     const form=node("form");
     editor.append(form);
@@ -571,6 +574,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     updateCustomer();
     if(locked) existing.shell.hidden=true;
     if(locked) customer.prepend(node("p",[order.customer_name,order.customer_phone].filter(Boolean).join(" · ")));
+    const permission=field(customer,"Customer agrees to receive receipts and order updates on WhatsApp","customer_updates_consent",Boolean(order.customer_updates_phone),{type:"checkbox",wide:true});
     field(customer,"Platform source","platform_source",order.platform_source,{choices:sources,required:true});
     field(customer,"Served by","showroom_staff_code",order.showroom_staff_code||(!order.id&&staff.showroom_me)||"",{
       choices:staffOptions,required:!order.id||!order.served_by,
@@ -637,12 +641,14 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     const method=amountLocked
       ? field(metadata,"Payment method","",savedMethodLabel||"No payment method recorded",{readOnly:true,wide:true})
       : field(metadata,"Payment method","initial_method",null,{choices:paymentMethods,wide:true});
+    const confirmation=field(metadata,"I confirm Woodland has received the amount entered above","confirm_funds",false,{type:"checkbox",wide:true});
     const reference=field(metadata,"Transaction reference","initial_reference",null,
       {maxLength:120,pattern:"[A-Za-z0-9][A-Za-z0-9._\\x2F\\x2D]{2,119}",wide:true});
     const arrangement=field(pricing,"Payment arrangement","payment_arrangement",order.payment_arrangement||"full",
       {choices:{deposit:"Deposit",full:"Full Payment",installments:"Installments (Lipa Mdogo Mdogo)"},required:true,disabled:locked});
     const period=field(pricing,"Agreed instalment period","instalment_period",order.instalment_period,{maxLength:120,disabled:locked});
     const next=field(pricing,"Next instalment date","next_instalment_date",order.next_instalment_date,{type:"date",disabled:locked});
+    if(deferred){arrangement.value="full";arrangement.disabled=true;}
     const updatePlan=()=>{for(const control of [period,next]) {control.parentElement.hidden=arrangement.value!=="installments";control.disabled=locked||arrangement.value!=="installments";}};
     arrangement.addEventListener("change",updatePlan);
     updatePlan();
@@ -659,6 +665,10 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       const entered=amountLocked?savedPaid:(amount.valueAsNumber||0);
       method.disabled=amountLocked;
       method.required=!amountLocked&&entered>0;
+      confirmation.parentElement.hidden=amountLocked||entered<=0;
+      confirmation.disabled=amountLocked||entered<=0;
+      confirmation.required=!amountLocked&&entered>0;
+      if(entered<=0)confirmation.checked=false;
       const showReference=!amountLocked&&Boolean(method.value)&&method.value!=="cash";
       reference.parentElement.hidden=!showReference;
       reference.disabled=!showReference||entered<=0;
@@ -669,7 +679,8 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       const due=cents(price.valueAsNumber||0)+(agreement.value==="client"?transportFee:
         agreement.value==="shared"?Math.round(transportFee/2):0);
       const outstanding=due-cents(entered);
-      amount.setCustomValidity(entered>0&&(!financeEnabled()||!price.valueAsNumber||outstanding<0)?
+      amount.required=deferred&&!amountLocked;
+      amount.setCustomValidity(deferred&&!amountLocked&&(entered<=0||outstanding!==0)?"Deferred production requires full payment received.":entered>0&&(!financeEnabled()||!price.valueAsNumber||outstanding<0)?
         (!financeEnabled()?"Payment recording is disabled.":"Enter an agreed price and a payment within the total payable."):"");
       price.setCustomValidity(!locked&&amountLocked&&outstanding<0?"Total payable cannot be below payments already recorded.":"");
       balance.value=price.value===""?"":currency.format(outstanding/100);
@@ -772,12 +783,17 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       fabricPhotoGroup.hidden=!fabricRequired.checked && !(detail.attachments || []).some(item=>item.kind==="fabric");
     };
     fabricRequired.onchange();
-
+    if(deferred){
+      fabricRequired.checked=false;fabricRequired.onchange();
+      fabric.closest("fieldset").hidden=true;
+      delivery.closest("fieldset").hidden=true;
+      for(const input of delivery.querySelectorAll("input,select,textarea")){input.disabled=true;input.required=false;}
+    }
 
     const controls=node("div");
     controls.className="showroom-actions";
-    if(closed) portalLifecycle();
-    else lifecycleFields(group(form,"Order progress"),order,order.id?null:"received");
+    if(closed&&!deferred&&role()!=="sales") portalLifecycle();
+    else if(!closed&&!deferred) lifecycleFields(group(form,"Order progress"),order,order.id?null:"received");
     form.append(controls);
     function portalLifecycle() {
       if(!enabled || ["cancelled"].includes(order.status.toLowerCase())) return;
@@ -800,6 +816,19 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       };
     }
     if(closed) for(const section of form.querySelectorAll("fieldset")) section.disabled=true;
+    if(closed&&role()!=="sales"){
+      const preferences=node("section");preferences.append(node("h3","Customer WhatsApp updates"));
+      const checkbox=field(preferences,"Customer agrees to receive receipts and order updates on WhatsApp","",Boolean(order.customer_updates_phone),{type:"checkbox"});
+      preferences.append(button("Save WhatsApp permission",()=>run(async()=>{await api("showroom_customer_updates&"+new URLSearchParams({id}),{enabled:checkbox.checked,version:order.version});await openOrder(id);say("WhatsApp permission saved.");})));
+      editor.append(preferences);
+    }
+    if(detail.customer_updates?.length){
+      const updates=node("details"); updates.append(node("summary","Customer receipts and notifications"));
+      const titles={receipt:"Payment receipt",order:"Order confirmation",production:"Production update",reminder:"Delivery / collection reminder",delivered:"Thank-you and review"};
+      const states={queued:"Queued",claimed:"Queued",processing:"Processing",accepted:"Accepted by WhatsApp",issued_only:"PDF issued, WhatsApp not sent",failed:"Needs review",unknown:"Delivery uncertain, do not resend automatically",cancelled:"Cancelled"};
+      for(const item of detail.customer_updates)updates.append(node("p",titles[item.kind]+": "+(states[item.state]||item.state)+(item.kind==="reminder"&&item.state==="queued"?" · Scheduled "+nairobi(item.due_at,true):"")));
+      editor.append(updates);
+    }
     if(!closed){
       const save=node("button",order.id?"Save changes":"Save order");
       save.type="submit";
@@ -822,6 +851,9 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       delete data[""];
       if(!data.showroom_staff_code) delete data.showroom_staff_code;
       for(const key of Object.keys(data)) data[key]=data[key].trim()||null;
+      data.customer_updates_consent=permission.checked;
+      data.confirm_funds=!amountLocked&&Number(data.initial_payment_kes||0)>0&&confirmation.checked;
+      if(deferred){data.operational_status="pending";data.payment_arrangement="full";data.fabric_required=false;data.fabric_bought=false;}
       const specification={...specs};
       if(data.transport_agreement==="direct"){
         specification.direct_transport=true;
@@ -873,7 +905,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
           catch(error){throw Error("Order "+shortOrderReference(savedRecord.number)+" saved. "+file.name+" upload failed. Save again to retry. "+errorText(error));}
         }
         await openOrder(id);
-        say("Order "+shortOrderReference(savedRecord.number)+" saved.");
+        say("Order "+shortOrderReference(savedRecord.number)+" saved."+(savedRecord.payment_confirmed?" Payment received. Receipt will be generated automatically.":""));
         await refresh();
       });
     };
@@ -943,10 +975,10 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         projected.setAttribute("aria-live","polite");
         groupFields.append(projected);
         const showProjected=()=>{
-          const balance=order.balance_kes ?? (Number(order.quoted_total_kes)+Number(order.transport_amount_kes||0)-Number(order.verified||0));
+          const balance=order.recorded_balance_kes ?? order.balance_kes ?? (Number(order.quoted_total_kes)+Number(order.transport_amount_kes||0)-Number(order.verified||0));
           const entered=amount.valueAsNumber||0;
-          amount.setCustomValidity(entered>Number(balance)?"Payment exceeds the verified balance.":"");
-          projected.textContent="Projected remaining after verification "+money((Math.round(Number(balance)*100)-Math.round(entered*100))/100);
+          amount.setCustomValidity(entered>Number(balance)?"Payment exceeds the remaining balance.":"");
+          projected.textContent="Remaining balance after payment "+money((Math.round(Number(balance)*100)-Math.round(entered*100))/100);
         };
         if(!acceptance) amount.addEventListener("input",showProjected);
         if(!acceptance) showProjected();
@@ -955,7 +987,8 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         method.onchange=()=>{const visible=Boolean(method.value)&&method.value!=="cash";reference.parentElement.hidden=!visible;reference.disabled=!visible;reference.required=visible;if(!visible)reference.value="";};
         method.onchange();
         field(groupFields,"Notes","notes",null,{textarea:true,maxLength:1000});
-        const submit=node("button","Save pending payment");
+        const funds=field(groupFields,"I confirm Woodland has received this payment","confirm_funds",false,{type:"checkbox",required:!acceptance,wide:true});
+        const submit=node("button",acceptance?"Save pending payment":"Save payment and issue receipt");
         submit.type="submit";
         form.append(submit);
         const requestId=initial?order.initial_payment_id:crypto.randomUUID();
@@ -963,26 +996,26 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
           event.preventDefault();
           if (!amount.reportValidity()) return;
           const data=Object.fromEntries(new FormData(form));
-          return save("phase2_payment",order.id,{...data,paid_at:data.paid_at+"+03:00",operation:"record",id:requestId},"Payment recorded as pending.");
+          return save("phase2_payment",order.id,{...data,confirm_funds:!acceptance&&funds.checked,paid_at:data.paid_at+"+03:00",operation:"record",id:requestId},acceptance?"Payment recorded.":"Payment saved. Receipt will be generated automatically.");
         };
       }
       for (const payment of history.payments) {
         const row=node("div");
-        row.append(node("p",[money(payment.amount_kes),payment.purpose,payment.payment_method,payment.verification_status==="pending"?"Pending Verification":payment.verification_status].filter(Boolean).join(" · ")));
-        if ((history.can_verify??history.can_approve) && payment.verification_status==="pending") {
-          row.append(button("Verify payment",()=>{
+        row.append(node("p",[money(payment.amount_kes),payment.purpose,payment.payment_method,payment.verification_status==="pending"?"Awaiting confirmation":payment.verification_status==="verified"?"Payment received":payment.verification_status].filter(Boolean).join(" · ")));
+        if ((history.can_verify??history.can_approve) && (history.can_approve||payment.own_payment) && payment.verification_status==="pending") {
+          row.append(button("Confirm payment received",()=>{
             if(!acceptance && payment.id===order.initial_payment_id){
               const question=order.confirmed_at?"Confirm receipt of ":"Finalize agreed terms and confirm receipt of ";
               if(confirm(question+money(payment.amount_kes)+"?")) return save("phase2_payment",order.id,
-                {operation:"verify",id:payment.id,reason:"Owner confirmed receipt of funds",review_confirmed:true,version:order.version},"Payment verified.");
+                {operation:"verify",id:payment.id,reason:"Staff confirmed receipt of funds",review_confirmed:true,version:order.version},"Payment confirmed. Receipt will be generated automatically.");
               return;
             }
             const reason=prompt("Record how you confirmed the funds were received.");
-            if (reason && confirm("Verify that Woodland received this payment?")) return save("phase2_payment",order.id,
-              {operation:"verify",id:payment.id,reason,review_confirmed:true},"Payment verified.");
+            if (reason && confirm("Confirm that Woodland received this payment?")) return save("phase2_payment",order.id,
+              {operation:"verify",id:payment.id,reason,review_confirmed:true},"Payment confirmed. Receipt will be generated automatically.");
           }));
         }
-        if (history.can_issue && payment.verification_status==="verified" && payment.receipt_status!=="issued") {
+        if (history.can_issue && (role()!=="sales"||payment.own_payment) && payment.verification_status==="verified" && payment.receipt_status!=="issued") {
           row.append(button("Issue Receipt",()=>save("phase2_issue",payment.id,{},result=>"Issued "+result.number)));
           if(history.can_send && order.customer_phone) {
             row.append(button("Issue Receipt & Send via WhatsApp",()=>{
@@ -1002,7 +1035,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
             }));
           }
         }
-        if (payment.receipt_status==="issued") {
+        if (payment.receipt_status==="issued"&&(role()!=="sales"||payment.own_payment)) {
           row.append(node("p",payment.receipt_number+" · WhatsApp "+(payment.delivery_state||"not sent")));
           row.append(button("Download PDF",async()=>{
             try {
@@ -1026,7 +1059,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         }
         section.append(row);
       }
-      if(!history.payments.length) section.append(node("p","No Phase 2 payments recorded."));
+      if(!history.payments.length) section.append(node("p","No payments recorded."));
     } catch(error) {
       if (section.isConnected) section.append(node("p",errorText(error)));
     }
