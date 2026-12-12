@@ -64,7 +64,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
   const storage = (bucket=photoBucket) => createClient(base, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "",
     { auth: { persistSession: false, autoRefreshToken: false } }).storage.from(bucket);
 
-  if (!["owner","manager"].includes(me.role)) return reply({error:"Owner or Manager access required"},403);
+  if (!["owner","manager","sales"].includes(me.role)) return reply({error:"Owner or Manager access required"},403);
 
   if (req.method === "GET") {
     if (action === "showroom_orders") {
@@ -128,7 +128,8 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
         ${orderAmounts} where o.id=$1 and o.sales_type is not null`,[id]);
       if (!order) return reply({error:"Order not found"},404);
       const attachments = await query("select id,kind,original_name from woodland.order_attachments where order_id=$1 order by created_at,id",[id]);
-      return reply({order,attachments});
+      const customer_updates=await query("select kind,state,reason_code,due_at,payment_id from woodland.customer_update_jobs where order_id=$1 order by created_at desc limit 40",[id]);
+      return reply({order,attachments,customer_updates});
     }
     if (action === "showroom_photo") {
       const [file] = await query("select object_path from woodland.order_attachments where id=$1",[id]);
@@ -140,6 +141,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
   }
 
   if (req.method === "POST" && action === "showroom_quick_status") {
+    if(me.role==="sales")return reply({error:"Manager access required for production or delivery status"},403);
     let payload;
     try { payload=await req.json(); } catch { return reply({error:"Invalid status data"},400); }
     if (!payload || !idPattern.test(payload.id) || typeof payload.version!=="string" ||
@@ -156,6 +158,14 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
     }
   }
 
+  if(req.method==="POST" && action==="showroom_customer_updates"){
+    if(!idPattern.test(id))return reply({error:"Select a valid order"},400);
+    let payload;try{payload=await req.json();}catch{return reply({error:"Invalid request"},400);}
+    if(typeof payload?.enabled!=="boolean"||typeof payload?.version!=="string")return reply({error:"Confirm the customer's WhatsApp permission"},400);
+    if(me.role==="sales")return reply({error:"Ask a manager to change consent on a saved order"},403);
+    try{const [row]=await query("select woodland.set_order_whatsapp_consent($1,$2,$3,$4) version",[me.id,id,payload.enabled,payload.version]);return reply(row);}
+    catch(error){if((error as {code?:string}).code==="P0001")return reply({error:(error as Error).message},409);throw error;}
+  }
   if (req.method === "POST" && action === "showroom_save") {
     const raw=await req.text();
     if (raw.length>24000) return reply({error:"Order details are too long"},413);
@@ -167,6 +177,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
       return reply(row.result);
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code==="P0001") return reply({error:error.message},409);
+      if((error as {code?:string}).code==="42501")return reply({error:"This account cannot confirm or edit this order"},403);
       if (["22P02","22001","22003","22007","22008","23502","23503","23514"].includes(String((error as {code?: string})?.code))) {
         return reply({error:"Check the required customer, product, staff and order details"},400);
       }
@@ -194,11 +205,12 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
       return reply({error:"The photo content does not match its file type"},400);
     }
     if (stockUpload) {
+      if(me.role==="sales")return reply({error:"Manager stock access required"},403);
       const [item]=await query("select id from woodland.ready_mades where id=$1",[id]);
       if(!item) return reply({error:"Stock item not found"},404);
     } else {
-      const [order] = await query("select sales_type,status,fabric_required from woodland.orders where id=$1",[id]);
-      if (!order?.sales_type || order.status!=="draft" ||
+      const [order] = await query("select o.sales_type,o.status,o.fabric_required,exists(select 1 from woodland.operations_change_audit a where a.entity_type='order' and a.entity_id=o.id and a.operation in ('showroom_create','showroom_edit') and a.staff_id=$2 and a.created_at>now()-interval '30 minutes') as just_saved from woodland.orders o where o.id=$1",[id,me.id]);
+      if (!order?.sales_type || (order.status!=="draft"&&!order.just_saved) ||
           (kind==="repair" && order.sales_type!=="repair") || (kind==="fabric" && !order.fabric_required)) {
         return reply({error:"This order does not accept that photo"},409);
       }
