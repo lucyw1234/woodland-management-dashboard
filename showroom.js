@@ -147,7 +147,9 @@ function contactIcon(label) {
   svg.append(path);
   return svg;
 }
-function contactActions() {
+// The owner uses the Woodland WhatsApp Business account on Android.
+// A normal wa.me link chooses the phone's default WhatsApp handler instead.
+function contactActions(role=()=> "") {
   const actions=node("div");
   actions.className="showroom-contact";
   return {actions,update(value) {
@@ -155,13 +157,19 @@ function contactActions() {
     actions.replaceChildren();
     actions.hidden=!phone;
     if (!phone) return;
-    for (const [label,href] of [["Call","tel:"+phone],["WhatsApp","https://wa.me/"+phone.slice(1)],["SMS","sms:"+phone]]) {
+    const business=role()==="owner" && (/Android/i.test(navigator.userAgent) || navigator.userAgentData?.platform==="Android");
+    const whatsapp=business
+      ? "intent://send?phone="+phone.slice(1)+"#Intent;scheme=whatsapp;package=com.whatsapp.w4b;end"
+      : "https://wa.me/"+phone.slice(1);
+    for (const [label,href] of [["Call","tel:"+phone],["WhatsApp",whatsapp],["SMS","sms:"+phone]]) {
       const link=node("a");
+      const description=label==="WhatsApp" && business ? "Open in WhatsApp Business (Woodland)" : label;
       link.href=href;
-      link.setAttribute("aria-label",label);
-      link.title=label;
+      link.setAttribute("aria-label",description);
+      link.title=description;
       link.append(contactIcon(label));
-      if(label==="WhatsApp"){link.target="_blank";link.rel="noopener noreferrer";}
+      // Android intents must open from the click itself, not a new blank tab.
+      if(label==="WhatsApp" && !business){link.target="_blank";link.rel="noopener noreferrer";}
       actions.append(link);
     }
   }};
@@ -458,7 +466,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         ["Order","Customer","Product",...financialColumns,"Status","Delivery arrangement","Expected delivery","Served by"],
         rows.map(r=>{
           const customer=node("div");
-          const contact=contactActions();
+          const contact=contactActions(role);
           contact.update(r.customer_phone);
           customer.append(node("span",r.customer_name),contact.actions);
           const stage=quickStatus(r);
@@ -562,7 +570,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         input.parentElement.hidden=Boolean(existing.select.value);
       }
     };
-    const contact=contactActions();
+    const contact=contactActions(role);
     contact.actions.classList.add("showroom-wide");
     customer.append(contact.actions);
     const updateContact=()=>contact.update(existing.select.value ?
