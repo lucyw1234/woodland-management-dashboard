@@ -4,7 +4,13 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Woodland Management</title>
-    <link rel="stylesheet" href="staff.css" />
+    <meta name="theme-color" content="#570c20" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Woodland" />
+    <link rel="manifest" href="/woodland.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/woodland-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/woodland-apple-180.png" />
+    <link rel="stylesheet" href="staff.css?v=20261213-order-workflow" />
   </head>
   <body>
     <main>
@@ -41,6 +47,7 @@
         ><button id="register" type="button">Create staff login</button
         ><button id="forgot-password" type="button">Forgot password?</button>
         <button id="signin-google" type="button">Continue with Google</button>
+        <button type="button" class="pwa-install-button" hidden>Install Woodland app</button>
         <p class="muted">
           Use your approved staff email and create your own password (at least
           12 characters). You may be asked to verify your email before signing
@@ -266,6 +273,7 @@
                 </summary>
                 <div>
                   <p id="profile-role">Staff</p>
+                  <button type="button" class="pwa-install-button" hidden>Install Woodland app</button>
                   <button type="button" id="logout">Sign out</button>
                 </div>
               </details>
@@ -557,7 +565,31 @@
             <section class="panel tab hide" id="products">
               <h2>Product catalogue</h2>
               <div class="grid catalogue">
-                <div id="productlist"></div>
+                <div>
+                  <form id="product-search-form" class="product-search">
+                    <label for="product-search">Search products</label>
+                    <input id="product-search" type="search" maxlength="100" placeholder="Name, category or description" />
+                    <label for="product-category">Category</label>
+                    <select id="product-category"><option value="all">All categories</option></select>
+                    <label for="product-filter">Filter products</label>
+                    <select id="product-filter">
+                      <option value="all">All products</option>
+                      <option value="draft">Draft</option>
+                      <option value="approved">Approved</option>
+                      <option value="available">Available</option>
+                      <option value="sold">Sold stock</option>
+                      <option value="unverified">Unverified</option>
+                    </select>
+                    <button type="submit">Search</button>
+                  </form>
+                  <p id="product-counts" class="muted" role="status" aria-live="polite"></p>
+                  <div id="productlist"></div>
+                  <div class="product-pages hide" id="product-pages" role="navigation" aria-label="Product pages">
+                    <button type="button" id="product-prev">Previous</button>
+                    <span id="product-page-label" aria-live="polite"></span>
+                    <button type="button" id="product-next">Next</button>
+                  </div>
+                </div>
                 <form id="addproduct">
                   <h3 id="product-form-title">Add draft product</h3>
                   <input
@@ -587,13 +619,15 @@
                     <option value="made_to_order">Made to order</option>
                     <option value="unavailable">Unavailable</option></select
                   ><div id="existing-product-photos" class="existing-product-photos hide" aria-live="polite"></div><label for="pphotos"
-                    >Product photos (JPG, PNG or WebP, up to 5 MB each)</label
+                    >Add product photos (select files in multiple batches)</label
                   ><input
                     id="pphotos"
                     type="file"
-                    accept="image/jpeg,image/png,image/webp"
+                    accept="image/*"
                     multiple
-                  /><button type="submit" class="primary">
+                  /><p class="muted">Large photos will be resized when possible. If a photo fails, you can retry it without re-uploading the successful photos.</p>
+                  <div id="pending-product-photos" aria-live="polite"></div>
+                  <button type="submit" class="primary">
                     Save product draft</button
                   ><button type="button" id="cancel-product-edit" class="hide">
                     Cancel edit
@@ -616,21 +650,18 @@
                   <div id="ready-list"></div>
                 </div>
                 <form id="ready-form">
-                  <h3>Create a single Ready Mades test item</h3>
-                  <p class="muted">For this pilot, all new items start as Available. Each physical piece gets its own unique stock code. No Airtable, Excel, receipt or customer notification will be triggered.</p>
+                  <h3>Create Stock Item</h3>
+                  <p class="muted">New items start as Available. Give each physical piece its own stock code.</p>
                   <label for="ready-name">Furniture name</label>
-                  <input id="ready-name" required maxlength="180" placeholder="TEST ONLY - Grey one-seater sofa" />
+                  <input id="ready-name" required maxlength="180" placeholder="Grey one-seater sofa" />
                   <label for="ready-colour">Colour</label>
                   <input id="ready-colour" maxlength="100" placeholder="Grey" />
                   <label for="ready-price">Selling price (KES, optional)</label>
                   <input id="ready-price" type="number" min="0" step=".01" />
                   <label for="ready-date-added">Date added (optional)</label>
                   <input id="ready-date-added" type="date" />
-                  <label class="ready-pilot-label" for="ready-pilot-test">
-                    <input type="checkbox" id="ready-pilot-test" required />
-                    This is a TEST item, not real stock
-                  </label>
-                  <button class="primary" type="submit">Create test stock item</button>
+                  <div id="ready-create-photos"></div>
+                  <button class="primary" type="submit">Create Stock Item</button>
                 </form>
               </div>
             </section>
@@ -641,10 +672,13 @@
               </div>
               <div class="showroom-tabs" role="group" aria-label="Order views">
                 <button type="button" data-order-view="all" aria-pressed="true">All Orders</button>
-                <button type="button" data-order-view="fabric" aria-pressed="false">Fabric to Buy</button>
-                <button type="button" data-order-view="production" aria-pressed="false">In Production</button>
-                <button type="button" data-order-view="ready" aria-pressed="false">Ready</button>
-                <button type="button" data-order-view="receipts" aria-pressed="false">Receipts</button>
+                <button type="button" data-order-view="fabric" aria-pressed="false">Fabrics to Be Bought</button>
+                <button type="button" data-order-view="frames" aria-pressed="false">Frames to Be Worked On</button>
+                <button type="button" data-order-view="production" aria-pressed="false">Pending Fabrication</button>
+                <button type="button" data-order-view="fabrication" aria-pressed="false">In Fabrication</button>
+                <button type="button" data-order-view="ready" aria-pressed="false">Ready to Be Delivered</button>
+                <button type="button" data-order-view="installments" aria-pressed="false">Lipa Mdogo Mdogo</button>
+                <button type="button" data-order-view="delivered" aria-pressed="false">Delivered</button>
               </div>
               <div class="showroom-filters">
                 <label>Search <input type="search" id="showroom-search" placeholder="Order number, customer or product"></label>
@@ -709,8 +743,10 @@
             </section>
             <section class="panel tab hide" id="payments_receipts">
               <div class="ops-section-head"><h2>Payments &amp; Receipts</h2><span class="ops-section-label">Supabase payment ledger</span></div>
+              <div id="legacy-finance-instructions">
               <p class="muted">Record reported payments against confirmed orders. Only the owner or Accounts can verify payment evidence, reject entries and request a receipt draft. Balances include only verified payments.</p>
               <p class="alert ops-safety-note">Receipt generation, sending, refunds and Excel synchronization are not enabled here. Do not use real customer payment details for a test.</p>
+              </div>
               <form id="payment-form" class="ops-form hide">
                 <h3>Record a pending payment</h3>
                 <label for="payment-order">Confirmed order</label>
@@ -729,6 +765,15 @@
                 <textarea id="payment-notes" maxlength="1000" rows="2"></textarea>
                 <button class="primary" type="submit">Submit as pending</button>
               </form>
+              <section id="phase2-receipts" class="hide">
+                <h3>Issued showroom receipts</h3>
+                <form id="phase2-receipt-search">
+                  <label for="phase2-receipt-query">Receipt number, customer or order</label>
+                  <input type="search" id="phase2-receipt-query" maxlength="160">
+                  <button type="submit">Search receipts</button>
+                </form>
+                <div id="phase2-receipt-results" aria-live="polite"></div>
+              </section>
               <div class="ops-results" id="payments_receipts-list" aria-live="polite"><p class="muted">Select this section to load records.</p></div>
             </section>
             <section class="panel tab hide" id="production">
@@ -776,6 +821,16 @@
         </div>
       </section>
     </main>
-    <script type="module" src="staff.js"></script>
+    <dialog id="woodland-install-help" aria-labelledby="woodland-install-title">
+      <h2 id="woodland-install-title">Install Woodland</h2>
+      <p>Open Woodland directly from your home screen or desktop.</p>
+      <p id="woodland-install-instructions"></p>
+      <p class="muted">Use your existing staff login. Internet access is required for live orders and payments.</p>
+      <form method="dialog">
+        <button class="primary" value="close">Got it</button>
+      </form>
+    </dialog>
+    <script defer src="/woodland-install.js?v=20261212-pwa"></script>
+    <script type="module" src="staff.js?v=20261213-order-workflow"></script>
   </body>
 </html>

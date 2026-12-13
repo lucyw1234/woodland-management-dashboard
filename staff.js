@@ -1,4 +1,4 @@
-import { bindShowroom } from "./showroom.js";
+import { bindShowroom, preparePhoto } from "./showroom.js?v=20261213-order-workflow";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 const config = {
     url: "https://xwhxvzlsawfktnezogng.supabase.co",
@@ -8,50 +8,89 @@ const config = {
   $ = (id) => document.getElementById(id);
 let current = null,
   staffRole = "",
+  showroomOrdersEnabled = false,
+  phase2FinanceEnabled = false,
+  showroomManualPaymentsEnabled = false,
   editingProductId = null;
+let sessionRefresh;
+let authEpoch=0;
+function showSignIn(message) {
+  authEpoch++;
+  current=null;
+  staffRole="";
+  showroomOrdersEnabled=false;
+  phase2FinanceEnabled=false;
+  showroomManualPaymentsEnabled=false;
+  resetProductForm();
+  $("showroom-dialog").close();
+  $("app").classList.add("hide");
+  $("login").classList.remove("hide");
+  $("authmsg").textContent=message;
+}
+
+async function requestSession(rejectedToken) {
+  const {data,error}=await sb.auth.getSession();
+  if(error && (error.status===0 || error.status===429 || error.status>=500 || error.name==="AuthRetryableFetchError")) {
+    throw Error("Could not check your session. Check your connection and retry.");
+  }
+  let session=data.session;
+  if(rejectedToken && session?.access_token===rejectedToken){
+    const epoch=authEpoch;
+    sessionRefresh ??= sb.auth.refreshSession().finally(()=>{sessionRefresh=undefined;});
+    const refreshed=await sessionRefresh;
+    if(refreshed.error && (refreshed.error.status===0 || refreshed.error.status===429 ||
+      refreshed.error.status>=500 || refreshed.error.name==="AuthRetryableFetchError")) {
+      throw Error("Could not refresh your session. Check your connection and retry.");
+    }
+    session=epoch===authEpoch ? refreshed.data.session : null;
+  }
+  if(session) return session;
+  const message="Your session ended. Sign in again to continue.";
+  if($("recovery-panel").classList.contains("hide")) showSignIn(message);
+  throw Error(message);
+}
+
 async function api(action, data) {
-  const {
-    data: { session },
-  } = await sb.auth.getSession();
-  if (!session) throw Error("Sign in first");
+  const session=await requestSession();
   const u = new URL("/api/woodland", location.origin);
   const chunks = action.split("&");
   u.searchParams.set("action", chunks[0]);
-  if (chunks.length > 1) {
-    const kv = chunks[1].split("=");
-    u.searchParams.set(kv[0], decodeURIComponent(kv[1] || ""));
+  for (const [key, value] of new URLSearchParams(chunks.slice(1).join("&"))) {
+    u.searchParams.set(key, value);
   }
-  const r = await fetch(u, {
+  const multipart = data instanceof FormData;
+  const send = (token) => fetch(u, {
     method: data ? "POST" : "GET",
     headers: {
-      Authorization: "Bearer " + session.access_token,
-      "Content-Type": "application/json",
+      Authorization: "Bearer " + token,
+      ...(multipart ? {} : { "Content-Type": "application/json" }),
     },
-    body: data ? JSON.stringify(data) : undefined,
+    body: multipart ? data : data ? JSON.stringify(data) : undefined,
   });
+  let r=await send(session.access_token);
+  // The management API checks credentials before dispatching reads or writes.
+  if(r.status===401) {
+    const renewed=await requestSession(session.access_token);
+    if(renewed.user.id!==session.user.id) throw Error("The signed-in account changed. Retry your request.");
+    r=await send(renewed.access_token);
+    if(r.status===401 && $("recovery-panel").classList.contains("hide")) {
+      const latest=(await sb.auth.getSession()).data.session;
+      if(!latest || latest.access_token===renewed.access_token) {
+        showSignIn("The dashboard could not verify this session. Sign in again with your verified staff account.");
+      }
+    }
+  }
   const j = await r.json();
   if (!r.ok) throw Error(j.error || "Request failed");
   return j;
 }
 async function uploadPhoto(productId, file) {
-  const {
-    data: { session },
-  } = await sb.auth.getSession();
-  if (!session) throw Error("Sign in required");
   const form = new FormData();
   form.append("product_id", productId);
   form.append("photo", file);
-  const u = new URL("/api/woodland", location.origin);
-  u.searchParams.set("action", "upload_photo");
-  const r = await fetch(u, {
-    method: "POST",
-    headers: { Authorization: "Bearer " + session.access_token },
-    body: form,
-  });
-  const j = await r.json();
-  if (!r.ok) throw Error(j.error || "Photo upload failed");
-  return j;
+  return api("upload_photo",form);
 }
+
 const stateLabels = {
   active: "Active",
   ai_active: "Active",
@@ -124,12 +163,16 @@ async function loadSection(render, listId, message) {
 
 async function refresh() {
   try {
+    const epoch=authEpoch;
     const data = await api("overview");
     const {
       data: { session },
     } = await sb.auth.getSession();
-    if (!session || !$("recovery-panel").classList.contains("hide")) return;
+    if (epoch!==authEpoch || !session || !$("recovery-panel").classList.contains("hide")) return;
     staffRole = data.role || "";
+    showroomOrdersEnabled = data.showroom_orders_enabled === true;
+    phase2FinanceEnabled = data.phase2_finance_enabled === true;
+    showroomManualPaymentsEnabled = data.showroom_manual_payments_enabled === true;
     $("pc").textContent = data.products ?? "—";
     $("hc").textContent = data.handoffs ?? "—";
     $("nav-count").textContent = data.handoffs ?? "";
@@ -144,6 +187,7 @@ async function refresh() {
     $("staff-email").textContent = session.user?.email || "";
     $("login").classList.add("hide");
     $("app").classList.remove("hide");
+    if (!$("orders").classList.contains("hide")) void showroom.refresh();
     await Promise.all([
       loadSection(showHandoffs, "handofflist", "Unable to load handoffs.").then(
         () => {
@@ -279,13 +323,29 @@ async function conversation(handoff) {
     const direction = String(message.direction || "").toLowerCase();
     const customer = ["inbound", "incoming", "customer"].includes(direction);
     bubble.dataset.kind = customer ? "customer" : "internal";
-    bubble.append(
-      element(
-        "strong",
-        customer ? "Customer" : titleCase(direction || "System"),
-      ),
-      document.createTextNode(message.message_text || ""),
-    );
+    const sender = customer ? "Customer" : message.sender_kind === "ai" ? "Woodland AI" : message.sender_kind === "staff" ? "Woodland staff" : "Outgoing message";
+    bubble.append(element("strong", sender));
+    if (message.message_type === "image" && typeof message.media_url === "string" &&
+        /^https:\/\/xwhxvzlsawfktnezogng\.supabase\.co\/storage\/v1\/object\/public\/woodland-approved-product-photos\/[a-zA-Z0-9/_-]+\.(?:jpg|jpeg|png|webp)$/.test(message.media_url)) {
+      const photo = element("img", null, "conversation-photo");
+      photo.src = message.media_url;
+      photo.alt = "Product photograph sent on WhatsApp";
+      photo.loading = "lazy";
+      photo.style.display = "block";
+      photo.style.maxWidth = "min(100%, 260px)";
+      photo.style.height = "auto";
+      photo.style.borderRadius = "10px";
+      photo.style.margin = "8px 0";
+      bubble.append(photo);
+    }
+    bubble.append(document.createTextNode(message.message_text || ""));
+    const stamp = new Date(message.event_timestamp || message.created_at);
+    const time = Number.isFinite(stamp.getTime()) ? stamp.toLocaleString("en-KE", { timeZone: "Africa/Nairobi", dateStyle: "medium", timeStyle: "short" }) : "";
+    const status = !customer && message.processing_status === "accepted" ? " · Accepted by WhatsApp gateway" : "";
+    const meta = element("small", time + status, "muted");
+    meta.style.display = "block";
+    meta.style.marginTop = "6px";
+    bubble.append(meta);
     $("messages").append(bubble);
   }
   if (!data.messages?.length)
@@ -315,8 +375,39 @@ async function conversation(handoff) {
   }
 }
 
+let editingProductVersion=null, editingProductSnapshot=null, productSaving=false;
+const removedProductPhotos=new Set();
+const pendingProductPhotos=[];
+function renderPendingProductPhotos() {
+  const list=$("pending-product-photos");
+  list.replaceChildren();
+  if(!pendingProductPhotos.length)return;
+  list.append(element("strong",pendingProductPhotos.length+" photo(s) queued"));
+  for(const item of pendingProductPhotos) {
+    const row=element("div",null,"pending-product-photo");
+    row.append(element("span",item.original.name+(item.error?" — "+item.error:"")));
+    const remove=element("button","Remove");
+    remove.type="button";
+    remove.disabled=productSaving;
+    remove.onclick=()=>{pendingProductPhotos.splice(pendingProductPhotos.indexOf(item),1);renderPendingProductPhotos();};
+    row.append(remove);list.append(row);
+  }
+}
+$("pphotos").addEventListener("change",()=>{
+  for(const file of $("pphotos").files){
+    const key=JSON.stringify([file.name,file.size,file.lastModified,file.type]);
+    if(!pendingProductPhotos.some(item=>item.key===key))pendingProductPhotos.push({key,original:file});
+  }
+  $("pphotos").value="";
+  renderPendingProductPhotos();
+});
 function resetProductForm() {
   editingProductId = null;
+  editingProductVersion=null;
+  editingProductSnapshot=null;
+  removedProductPhotos.clear();
+  pendingProductPhotos.length=0;
+  renderPendingProductPhotos();
   $("addproduct").reset();
   $("product-form-title").textContent = "Add draft product";
   $("cancel-product-edit").classList.add("hide");
@@ -339,13 +430,84 @@ function photoList(value) {
     : [];
 }
 
-function availableProductPhotos(product) {
-  return photoList(
-    product.catalog_approved ? product.published_image_urls : product.preview_image_urls,
-  ).filter((url) => /^https:\/\//i.test(url));
+const productPhotoSources=new WeakMap();
+function productPhotoSource(product) {
+  if(productPhotoSources.has(product)) return productPhotoSources.get(product);
+  const normalize=items=>Array.isArray(items)?items.map(item=>typeof item==="string"&&/^https:\/\//i.test(item)?item:null):[];
+  let urls=normalize(product.catalog_approved?product.published_image_urls:product.preview_image_urls);
+  let revision=0;
+  let refreshing;
+  const source={
+    count:Math.max(urls.length,photoList(product.catalog_approved?product.published_image_urls:product.image_urls).length),
+    private:!product.catalog_approved,
+    get revision(){return revision;},
+    url:index=>urls[index],
+    refresh(stale){
+      if(stale!==revision) return Promise.resolve();
+      refreshing ??= api("product_photos&"+new URLSearchParams({id:product.id})).then(result=>{
+        urls=normalize(result.urls);
+        revision++;
+      }).finally(()=>{refreshing=undefined;});
+      return refreshing;
+    }
+  };
+  productPhotoSources.set(product,source);
+  return source;
 }
 
-function openProductPhotoViewer(urls, initialIndex, productName) {
+function productPhotoLoader(source){
+  const retry=element("button","Retry Photo","product-photo-retry");
+  retry.type="button";
+  retry.hidden=true;
+  const failed=new Set();
+  const load=(image,index)=>{
+    const current=Symbol();
+    image.photoLoad=current;
+    let attempted=false;
+    const again=async revision=>{
+      attempted=true;
+      try {await source.refresh(revision);}
+      catch {if(image.photoLoad===current) showFailure();}
+      if(image.photoLoad===current && !failed.has(reload)) draw();
+    };
+    const reload=()=>{
+      failed.delete(reload);
+      updateRetry();
+      attempted=true;
+      return again(source.revision);
+    };
+    const showFailure=()=>{
+      failed.add(reload);
+      updateRetry();
+    };
+    const draw=()=>{
+      const revision=source.revision;
+      const url=source.url(index);
+      image.onload=()=>{failed.delete(reload);updateRetry();};
+      image.onerror=()=>{
+        if(image.photoLoad!==current) return;
+        if(!attempted && source.private) void again(revision);
+        else showFailure();
+      };
+      if(url){
+        if(image.getAttribute("src")===url) image.removeAttribute("src");
+        image.src=url;
+      }else if(!attempted) void again(revision);
+      else showFailure();
+    };
+    image.clearPhotoFailure?.();
+    image.clearPhotoFailure=()=>{failed.delete(reload);updateRetry();};
+    draw();
+  };
+  const updateRetry=()=>{retry.hidden=!failed.size;};
+  retry.onclick=()=>{
+    for(const reload of [...failed]) void reload();
+  };
+  return {load,retry};
+}
+
+
+function openProductPhotoViewer(urls, initialIndex, productName, source=null) {
   const dialog = document.createElement("dialog");
   dialog.className = "product-photo-dialog";
   const close = element("button", "Close photo viewer", "photo-dialog-close");
@@ -356,20 +518,23 @@ function openProductPhotoViewer(urls, initialIndex, productName) {
   const nav = element("div", null, "product-gallery-nav");
   const previous = element("button", "Previous photo");
   const next = element("button", "Next photo");
+  const count=source?.count??urls.length;
+  const loader=source?productPhotoLoader(source):null;
   let index = initialIndex;
   function update() {
-    image.src = urls[index];
-    image.alt = productName + ", photo " + (index + 1) + " of " + urls.length;
-    counter.textContent = "Photo " + (index + 1) + " of " + urls.length;
-    previous.disabled = urls.length < 2;
-    next.disabled = urls.length < 2;
+    if(loader) loader.load(image,index); else image.src = urls[index];
+    image.alt = productName + ", photo " + (index + 1) + " of " + count;
+    counter.textContent = "Photo " + (index + 1) + " of " + count;
+    previous.disabled = count < 2;
+    next.disabled = count < 2;
   }
   previous.type = next.type = "button";
-  previous.onclick = () => { index = (index + urls.length - 1) % urls.length; update(); };
-  next.onclick = () => { index = (index + 1) % urls.length; update(); };
+  previous.onclick = () => { index = (index + count - 1) % count; update(); };
+  next.onclick = () => { index = (index + 1) % count; update(); };
   close.onclick = () => dialog.close();
   nav.append(previous, counter, next);
   dialog.append(close, image, nav);
+  if(loader) dialog.append(loader.retry);
   dialog.onclose = () => dialog.remove();
   dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
   dialog.addEventListener("keydown", (event) => {
@@ -382,100 +547,133 @@ function openProductPhotoViewer(urls, initialIndex, productName) {
 }
 
 function renderProductPhoto(card, product) {
-  const urls = availableProductPhotos(product);
-  const count = photoList(product.image_urls).length ||
-    photoList(product.published_image_urls).length;
-  const gallery = element("div", null, "product-gallery");
-  if (!urls.length) {
-    gallery.append(element("div", count ? "Photo preview unavailable" : "No product photo", "photo-empty"));
+  const source=productPhotoSource(product);
+  const loader=productPhotoLoader(source);
+  const gallery=element("div",null,"product-gallery");
+  if(!source.count){
+    gallery.append(element("div","No product photo","photo-empty"));
     card.append(gallery);
     return;
   }
-  let currentIndex = 0;
-  const main = element("button", null, "product-gallery-main");
-  main.type = "button";
-  main.title = "Open photo gallery";
-  const photo = element("img", null, "product-photo");
-  photo.alt = product.name;
-  photo.loading = "lazy";
-  photo.referrerPolicy = "no-referrer";
+  let currentIndex=0;
+  const main=element("button",null,"product-gallery-main");
+  main.type="button";
+  main.title="Open photo gallery";
+  const photo=element("img",null,"product-photo");
+  photo.alt=product.name;
+  photo.loading="lazy";
+  photo.referrerPolicy="no-referrer";
   main.append(photo);
-  main.onclick = () => openProductPhotoViewer(urls, currentIndex, product.name);
-  const strip = element("div", null, "product-gallery-thumbnails");
-  const thumbs = urls.map((url, index) => {
-    const thumbnailButton = element("button", null, "product-gallery-thumb");
-    thumbnailButton.type = "button";
-    thumbnailButton.title = "View photo " + (index + 1);
-    thumbnailButton.setAttribute("aria-label", "View photo " + (index + 1) + " of " + urls.length);
-    const thumbnail = element("img");
-    thumbnail.src = url;
-    thumbnail.alt = product.name + " photo " + (index + 1);
-    thumbnail.loading = "lazy";
-    thumbnail.referrerPolicy = "no-referrer";
-    thumbnailButton.append(thumbnail);
-    thumbnailButton.onclick = () => select(index);
-    strip.append(thumbnailButton);
-    return thumbnailButton;
-  });
-  function select(index) {
-    currentIndex = index;
-    photo.src = urls[index];
-    thumbs.forEach((thumb, i) => thumb.setAttribute("aria-pressed", String(i === index)));
-    counter.textContent = "Photo " + (index + 1) + " of " + urls.length;
+  main.onclick=()=>openProductPhotoViewer([],currentIndex,product.name,source);
+  const strip=element("div",null,"product-gallery-thumbnails");
+  const thumbs=[];
+  if(source.count>1)for(let index=0;index<source.count;index++){
+    const thumb=element("button",null,"product-gallery-thumb");
+    thumb.type="button";
+    thumb.setAttribute("aria-label","View photo "+(index+1)+" of "+source.count);
+    const image=element("img");
+    image.alt=product.name+" photo "+(index+1);
+    image.loading="lazy";
+    image.referrerPolicy="no-referrer";
+    thumb.append(image);
+    thumb.onclick=()=>select(index);
+    loader.load(image,index);
+    strip.append(thumb);
+    thumbs.push(thumb);
   }
-  const counter = element("span", "", "photo-counter");
-  const nav = element("div", null, "product-gallery-nav");
-  const previous = element("button", "‹ Previous");
-  const next = element("button", "Next ›");
-  previous.type = next.type = "button";
-  previous.onclick = () => select((currentIndex + urls.length - 1) % urls.length);
-  next.onclick = () => select((currentIndex + 1) % urls.length);
-  nav.append(previous, counter, next);
-  gallery.append(main, nav);
-  if (urls.length > 1) gallery.append(strip);
+  const counter=element("span","","photo-counter");
+  const nav=element("div",null,"product-gallery-nav");
+  const previous=element("button","Previous photo");
+  const next=element("button","Next photo");
+  previous.type=next.type="button";
+  previous.disabled=next.disabled=source.count<2;
+  previous.onclick=()=>select((currentIndex+source.count-1)%source.count);
+  next.onclick=()=>select((currentIndex+1)%source.count);
+  nav.append(previous,counter,next);
+  gallery.append(main,nav,strip,loader.retry);
   card.append(gallery);
+  function select(index) {
+    currentIndex=index;
+    loader.load(photo,index);
+    thumbs.forEach((thumb,i)=>thumb.setAttribute("aria-pressed",String(i===index)));
+    counter.textContent="Photo "+(index+1)+" of "+source.count;
+  }
   select(0);
 }
 
 function renderEditProductPhotos(product) {
-  const container = $("existing-product-photos");
+  const container=$("existing-product-photos");
   container.replaceChildren();
-  const urls = availableProductPhotos(product);
-  const count = photoList(product.image_urls).length || photoList(product.published_image_urls).length;
+  const source=productPhotoSource(product);
+  const loader=productPhotoLoader(source);
   container.classList.remove("hide");
-  container.append(element("strong", "Current product photos (" + count + ")"));
-  if (!urls.length) {
-    container.append(element("p", "Photo previews are temporarily unavailable. Reload Products to refresh private photo links.", "muted"));
-    return;
+  editingProductSnapshot=product;
+  const paths=photoList(product.image_urls);
+  container.append(element("strong","Current product photos ("+(paths.length-removedProductPhotos.size)+")"));
+  const grid=element("div",null,"edit-product-photo-grid");
+  for(let index=0;index<source.count;index++){
+    const button=element("button",null,"edit-product-photo");
+    button.type="button";
+    button.title="Open existing photo "+(index+1);
+    const image=element("img");
+    image.alt=product.name+", current photo "+(index+1);
+    image.loading="lazy";
+    image.referrerPolicy="no-referrer";
+    loader.load(image,index);
+    button.append(image);
+    button.onclick=()=>openProductPhotoViewer([],index,product.name,source);
+    const wrap=element("div",null,"edit-product-photo-tile");
+    // Never offer removal against a mismatched public/private gallery.
+    const path=paths.length===source.count?paths[index]:null;
+    const removing=removedProductPhotos.has(path);
+    if(removing)wrap.classList.add("photo-pending-removal");
+    wrap.append(button);
+    if(path&&["owner","manager"].includes(staffRole)){
+      const remove=element("button",removing?"Undo removal":"Remove photo","photo-remove");
+      remove.type="button";
+      remove.disabled=productSaving;
+      remove.setAttribute("aria-label",(removing?"Undo removal of photo ":"Remove photo ")+(index+1));
+      remove.onclick=()=>{
+        if(removedProductPhotos.has(path))removedProductPhotos.delete(path);
+        else removedProductPhotos.add(path);
+        renderEditProductPhotos(product);
+      };
+      wrap.append(remove);
+    }
+    grid.append(wrap);
   }
-  const thumbs = element("div", null, "edit-product-photo-grid");
-  urls.forEach((url, i) => {
-    const button = element("button", null, "edit-product-photo");
-    button.type = "button";
-    button.title = "Open existing photo " + (i + 1);
-    const img = element("img");
-    img.src = url;
-    img.alt = product.name + ", current photo " + (i + 1);
-    img.loading = "lazy";
-    button.append(img);
-    button.onclick = () => openProductPhotoViewer(urls, i, product.name);
-    thumbs.append(button);
-  });
-  container.append(thumbs, element("p", "These photos are already saved. Choosing new files will add photos, not replace the existing ones.", "muted"));
+  container.append(grid,loader.retry,element("p","Changes to existing photos take effect only when you save the draft. New files are added to the remaining photos.","muted"));
 }
+
+let productPage = 1;
+let productSearch = "";
+let productRequest = 0;
 async function showProducts() {
-  $("rc").textContent = "—";
-  const data = await api("products");
-  const draftCount = data.products.filter(
-    (product) => product.catalog_approved === false,
-  ).length;
-  const isLimited =
-    data.products.length < Number($("pc").textContent) ||
-    data.products.length >= 100;
-  $("rc").textContent = isLimited ? "≥" + draftCount : draftCount;
-  $("review-detail").textContent = isLimited
-    ? "Drafts in latest results"
-    : "Catalogue drafts";
+  const request = ++productRequest;
+  const params = new URLSearchParams({page:String(productPage),q:productSearch,filter:$("product-filter").value,category:$("product-category").value});
+  const data = await api("products&"+params);
+  if (request !== productRequest) return;
+  if (!Number.isInteger(data.page)) throw Error("Product search is unavailable.");
+  if (!data.products.length && productPage > 1) {
+    productPage = 1;
+    return showProducts();
+  }
+  $("rc").textContent = data.draft_count;
+  $("review-detail").textContent = "Catalogue drafts";
+  const categorySelect=$("product-category"), selected=categorySelect.value;
+  if(Array.isArray(data.category_counts)){
+    categorySelect.replaceChildren(new Option("All categories ("+data.total_count+")","all"));
+    for(const {category,total} of data.category_counts){
+      const label=({bed:"Beds",sofa:"Sofas",chair:"Chairs"})[category]||titleCase(category);
+      categorySelect.add(new Option(label+" ("+total+")",category));
+    }
+    categorySelect.value=Array.from(categorySelect.options).some(o=>o.value===selected)?selected:"all";
+    $("product-counts").textContent=data.total_count+" products in catalogue · "+data.matched_count+" matching · Showing "+(data.products.length?((data.page-1)*24+1):0)+"–"+((data.page-1)*24+data.products.length);
+  }else $("product-counts").textContent="Showing "+data.products.length+" products";
+  $("product-page-label").textContent = "Page "+data.page+(Number.isInteger(data.matched_count)?" of "+Math.max(1,Math.ceil(data.matched_count/24)):"");
+  $("product-prev").disabled = data.page <= 1;
+  $("product-next").disabled = !data.has_more;
+  $("product-pages").classList.toggle("hide", data.page <= 1 && !data.has_more);
   $("productlist").replaceChildren();
   for (const product of data.products) {
     const card = element("article", null, "item");
@@ -505,6 +703,7 @@ async function showProducts() {
           : "Approve for AI",
       );
       approve.onclick = async () => {
+        if(productSaving)return;
         if (
           !confirm(
             "Approve this product, price and photographs for customer-facing AI use?",
@@ -529,8 +728,11 @@ async function showProducts() {
     } else card.append(document.createElement("br"));
     const edit = element("button", "Edit");
     edit.onclick = () => {
+      if(productSaving)return;
+      if((pendingProductPhotos.length||removedProductPhotos.size)&&!confirm("Discard unsaved photo changes?"))return;
       resetProductForm();
       editingProductId = product.id;
+      editingProductVersion=product.version??null;
       $("pname").value = product.name;
       $("pcategory").value = product.category || "";
       $("pdescription").value = product.description || "";
@@ -545,8 +747,145 @@ async function showProducts() {
     $("productlist").append(card);
   }
   if (!data.products.length)
-    $("productlist").append(element("p", "No products yet.", "muted"));
+    $("productlist").append(element("p", "No matching products.", "muted"));
 }
+$("product-search-form").addEventListener("submit", event => {
+  event.preventDefault();
+  productSearch = $("product-search").value.trim();
+  productPage = 1;
+  void showProducts().catch(showError);
+});
+for(const id of ["product-filter","product-category"]){
+  $(id).addEventListener("change", () => {
+    productPage = 1;
+    void showProducts().catch(showError);
+  });
+}
+for (const [id,delta] of [["product-prev",-1],["product-next",1]]) {
+  $(id).addEventListener("click", () => {
+    productPage += delta;
+    $("product-prev").disabled = $("product-next").disabled = true;
+    void showProducts().catch(error => {
+      productPage -= delta;
+      $("product-prev").disabled = productPage <= 1;
+      $("product-next").disabled = false;
+      showError(error);
+    });
+  });
+}
+function readyPhotoPicker(container) {
+  let pending=0;
+  const staged=[];
+  const previews=element("div",null,"showroom-gallery");
+  const tools=element("div",null,"showroom-actions");
+  function control(capture) {
+    const input=document.createElement("input");
+    input.type="file";
+    input.accept="image/*";
+    input.hidden=true;
+    input.multiple=!capture;
+    if(capture) input.setAttribute("capture","environment");
+    const choose=element("button",capture?"Take Photo":"Upload Photos");
+    choose.type="button";
+    choose.onclick=()=>input.click();
+    input.onchange=async()=>{
+      const files=[...input.files];
+      input.value="";
+      pending++;
+      try {
+        for(const source of files) {
+          const file=await preparePhoto(source);
+          const item={id:crypto.randomUUID(),file};
+          staged.push(item);
+          const wrap=element("div");
+          const thumbnail=element("img",null,"showroom-photo");
+          thumbnail.alt="Stock photo preview";
+          const url=URL.createObjectURL(file);
+          thumbnail.onload=thumbnail.onerror=()=>URL.revokeObjectURL(url);
+          thumbnail.src=url;
+          const remove=element("button","Remove");
+          remove.type="button";
+          remove.onclick=()=>{staged.splice(staged.indexOf(item),1);wrap.remove();};
+          wrap.append(thumbnail,remove);
+          previews.append(wrap);
+        }
+      } catch(error){showError(error);}
+      finally{pending--;}
+    };
+    tools.append(input,choose);
+  }
+  control(true);
+  control(false);
+  container.append(tools,previews);
+  return {
+    get busy(){return pending>0;},
+    async save(id){
+      for(const {id:attachment,file} of staged){
+        const form=new FormData();
+        form.append("attachment",attachment);
+        form.append("photo",file);
+        await api("showroom_stock_upload&"+new URLSearchParams({id}),form);
+      }
+      staged.length=0;
+      previews.replaceChildren();
+    }
+  };
+}
+
+function readyPhotoPanel(card,record) {
+  const gallery=element("div",null,"showroom-gallery");
+  const text=element("p");
+  const query="showroom_stock_media&"+new URLSearchParams({id:record.id});
+  const reload=async()=>{
+    try {
+      const {photos}=await api(query);
+      gallery.replaceChildren();
+      text.textContent="";
+      photos.forEach((url,index)=>{
+        const open=element("button");
+        open.type="button";
+        const thumbnail=element("img",null,"showroom-photo");
+        thumbnail.alt=record.name+" photo "+(index+1);
+        thumbnail.loading="lazy";
+        thumbnail.src=url;
+        thumbnail.onerror=()=>{text.textContent="Some previews expired. Refresh photos to retry.";};
+        open.onclick=async()=>{
+          try {
+            const fresh=await api(query);
+            if(fresh.photos.length) openProductPhotoViewer(fresh.photos,Math.min(index,fresh.photos.length-1),record.name);
+          } catch(error){showError(error);}
+        };
+        open.append(thumbnail);
+        gallery.append(open);
+      });
+    } catch(error){text.textContent=error.message;}
+  };
+  const refreshPhotos=element("button","Refresh photos");
+  refreshPhotos.type="button";
+  refreshPhotos.onclick=reload;
+  card.append(gallery,text,refreshPhotos);
+  refreshPhotos.hidden=!record.photo_count;
+  if(record.photo_count) void reload();
+  const edit=element("details");
+  edit.append(element("summary","Add stock photos"));
+  const picker=readyPhotoPicker(edit);
+  const save=element("button","Save photos");
+  save.type="button";
+  save.onclick=async()=>{
+    if(picker.busy){text.textContent="Wait for the previews to finish.";return;}
+    save.disabled=true;
+    try {
+      await picker.save(record.id);
+      refreshPhotos.hidden=false;
+      await reload();
+      text.textContent="Stock photos saved.";
+    } catch(error){text.textContent=error.message+" Select Save photos again to retry.";}
+    finally{save.disabled=false;}
+  };
+  edit.append(save);
+  card.append(edit);
+}
+
 async function showReadyMades() {
   const { ready_mades: records } = await api("ready_mades");
   $("ready-list").replaceChildren();
@@ -557,7 +896,7 @@ async function showReadyMades() {
       element("h3", (record.item_code || "Stock code pending") + " · " + record.name),
       pill(record.status),
     );
-    if (test) card.append(element("p", "TEST RECORD: not real stock or a customer sale.", "alert"));
+    if (test) card.append(element("p", "Historical pilot item", "muted"));
     card.append(details([
       ["Stock code", record.item_code],
       ["Colour", record.colour],
@@ -567,6 +906,7 @@ async function showReadyMades() {
       ["Reservation reference", record.reservation_reference],
       ["Airtable ID", record.airtable_record_id],
     ]));
+    if(showroomOrdersEnabled && !test) readyPhotoPanel(card,record);
     if (record.status === "Sold") {
       card.append(element("p", "Sold items are locked. Corrections require a separate authorized process.", "muted"));
       $("ready-list").append(card);
@@ -847,7 +1187,7 @@ const operationsViews = {
     action: "fundi_management",
     key: "records",
     heading: (x) => x.worker_name || "Fundi assignment",
-    fields: (x) => [["Order",x.external_order_id || x.order_id],["Role",x.role],["Status",x.status],["Notes",x.notes]],
+    fields: (x) => [["Order",x.external_order_id || x.order_id],["Responsibility",x.role],["Production step",x.step_name],["Status",x.status],["Notes",x.notes]],
     summary: "No fundi assignments exist yet in Supabase. Payment details are restricted pending approval."
   },
   deliveries: {
@@ -897,6 +1237,62 @@ $("payment-form").onsubmit=async event=>{
   finally{button.disabled=false;}
 };
 
+async function operationalTrackingForm(id, target, fundis=[]) {
+  const fundi=id==="fundi_management";
+  const {orders,steps}=await api("operations_order_options&mode="+(fundi?"fundi":"delivery"));
+  if(!orders.length)return;
+  const form=element("form",null,"item");
+  const order=element("select");
+  order.required=true;
+  fillSelect(order,orders,"Choose an order");
+  const worker=element("select");
+  worker.required=true;
+  if(fundi)fillSelect(worker,fundis.filter(f=>f.active),"Choose a registered fundi");
+  const responsibility=element("input");
+  responsibility.required=true;
+  responsibility.maxLength=200;
+  const step=element("select");
+  const date=element("input");
+  date.type="datetime-local";
+  date.required=true;
+  const field=(text,control,key)=>{
+    const holder=element("div");
+    const label=element("label",text);
+    control.id=id+"-"+key;
+    label.htmlFor=control.id;
+    holder.append(label,control);
+    return holder;
+  };
+  form.append(element("h3",fundi?"Assign fundi":"Schedule delivery"),field("Order",order,"order"));
+  if(fundi){
+    const available=()=>fillSelect(step,steps.filter(row=>row.order_id===order.value),"No linked production step");
+    order.addEventListener("change",available);
+    available();
+    form.append(field("Registered fundi",worker,"worker"),field("Production responsibility",responsibility,"responsibility"),field("Production step",step,"step"));
+  }else{
+    form.append(field("Delivery date and time (Nairobi)",date,"date"));
+  }
+  const save=element("button",fundi?"Save assignment":"Save delivery");
+  save.type="submit";
+  form.append(save);
+  const requestId=crypto.randomUUID();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(save.disabled)return;
+    const selected=orders.find(row=>row.id===order.value);
+    if(!selected)return;
+    save.disabled=true;
+    try{
+      await api(fundi?"assign_fundi":"schedule_order_delivery",fundi
+        ? {order_id:selected.id,request_id:requestId,fundi_id:worker.value,responsibility:responsibility.value,step_id:step.value||null}
+        : {order_id:selected.id,version:selected.version,scheduled_at:date.value+"+03:00"});
+      $("status").textContent=fundi?"Fundi assignment recorded.":"Delivery scheduled.";
+      await showOperationsSection(id);
+    }catch(error){showError(error);save.disabled=false;}
+  };
+  target.prepend(form);
+}
+
 async function showOperationsSection(id) {
   const config = operationsViews[id];
   if (!config) return;
@@ -908,6 +1304,97 @@ async function showOperationsSection(id) {
     target.replaceChildren();
     if (data.mode === "not_configured") {
       target.append(element("p",data.reason || config.summary,"alert"));
+      return;
+    }
+    if(data.operations_write_enabled && (id==="fundi_management"||id==="deliveries")){
+      await operationalTrackingForm(id,target,data.fundis||[]);
+    }
+    if(id==="fundi_management"&&data.operations_write_enabled){
+      const fundis=data.fundis||[];
+      const registration=element("form",null,"item");
+      registration.append(element("h3","Register fundi"));
+      const name=element("input"),specialty=element("input"),phone=element("input");
+      name.required=specialty.required=true;name.maxLength=160;specialty.maxLength=200;phone.maxLength=40;phone.type="tel";
+      for(const [label,control] of [["Full name",name],["Specialization",specialty],["Phone (optional)",phone]]){
+        const holder=element("label",label);holder.append(control);registration.append(holder);
+      }
+      const save=element("button","Register fundi");save.type="submit";registration.append(save);
+      const requestId=crypto.randomUUID();
+      registration.onsubmit=async event=>{
+        event.preventDefault();if(save.disabled)return;save.disabled=true;
+        try{await api("register_fundi",{request_id:requestId,name:name.value,specialization:specialty.value,phone:phone.value});$("status").textContent="Fundi registered.";await showOperationsSection(id);}
+        catch(error){showError(error);save.disabled=false;}
+      };
+      if(["owner","manager"].includes(staffRole))target.prepend(registration);
+      target.append(element("h3","Registered fundis ("+fundis.length+" shown)"));
+      if(!fundis.length)target.append(element("p","Register a fundi before assigning work.","muted"));
+      for(const fundi of fundis){
+        const card=element("article",null,"item");
+        card.append(element("h3",fundi.name),details([["Specialization",fundi.specialization],["Phone",fundi.phone],["Active assignments",fundi.active_jobs],["Completed jobs",fundi.completed_jobs]]));
+        target.append(card);
+      }
+      target.append(element("h3","Assignment history"));
+      for(const job of data.records||[]){
+        const card=element("article",null,"item");
+        card.append(element("h3",job.worker_name),pill(job.status),details(config.fields(job)));
+        const next={assigned:"in_progress",in_progress:"completed"}[job.status];
+        if(next&&["owner","manager"].includes(staffRole)){
+          const advance=element("button",next==="in_progress"?"Start work":"Mark completed");advance.type="button";
+          advance.onclick=async()=>{if(!confirm("Update this assignment status?"))return;advance.disabled=true;
+            try{await api("update_fundi_assignment_status",{assignment_id:job.id,expected:job.status,status:next});$("status").textContent="Assignment updated.";await showOperationsSection(id);}
+            catch(error){showError(error);advance.disabled=false;}
+          };card.append(advance);
+        }
+        target.append(card);
+      }
+      if(!(data.records||[]).length)target.append(element("p","No fundi assignments yet.","muted"));
+      return;
+    }
+    if(id==="materials_inventory"){
+      const materials=data.records||[],recipes=data.recipes||[],movements=data.movements||[];
+      target.append(element("p","Historical Airtable stock is not current stock. Verify physical quantities before recording movements. Automatic deductions remain disabled.","alert"));
+      target.append(element("h3",materials.length+" materials · "+materials.filter(m=>m.current_stock===null).length+" unverified · "+materials.filter(m=>m.stock_status==="low_stock").length+" low stock"));
+      const form=element("form",null,"item"),name=element("input"),category=element("input"),unit=element("input"),min=element("input");
+      let editing=null,requestId=crypto.randomUUID();
+      name.required=category.required=unit.required=min.required=true;name.maxLength=160;category.maxLength=100;unit.maxLength=40;min.type="number";min.min="0";min.max="1000000000";min.step="any";
+      const heading=element("h3","Register material");form.append(heading);
+      for(const [label,control] of [["Material name",name],["Category",category],["Unit",unit],["Reorder level",min]]){
+        const holder=element("label",label);holder.append(control);form.append(holder);
+      }
+      const save=element("button","Save material"),cancel=element("button","Cancel edit");save.type="submit";cancel.type="button";cancel.hidden=true;form.append(save,cancel);
+      cancel.onclick=()=>{editing=null;requestId=crypto.randomUUID();form.reset();unit.readOnly=false;heading.textContent="Register material";cancel.hidden=true;};
+      form.onsubmit=async event=>{event.preventDefault();if(save.disabled)return;save.disabled=true;
+        try{await api("save_material",{request_id:requestId,material_id:editing,name:name.value,category:category.value,unit:unit.value,reorder_level:Number(min.value)});$("status").textContent="Material saved.";await showOperationsSection(id);}
+        catch(error){showError(error);save.disabled=false;}
+      };
+      target.append(form);
+      for(const m of materials){
+        const card=element("article",null,"item");
+        card.append(element("h3",m.name),pill(m.stock_status),details([["Category",m.category],["Unit",m.unit],["Historical stock",m.historical_stock??"Not recorded"],["Verified stock",m.current_stock??"Not verified"],["Reorder level",m.reorder_level],["Last physical count",displayDate(m.stock_verified_at)]]));
+        const edit=element("button","Edit material");edit.type="button";
+        edit.onclick=()=>{editing=m.id;requestId=crypto.randomUUID();name.value=m.name;category.value=m.category;unit.value=m.unit;unit.readOnly=true;min.value=m.reorder_level;heading.textContent="Edit "+m.name;cancel.hidden=false;name.focus();};
+        const move=element("form",null,"item"),kind=element("select"),qty=element("input"),reason=element("input");
+        const choices=m.current_stock===null?[["opening","Verify opening stock"]]:[["received","Receive stock"],["consumed","Record consumption"],["adjustment","Adjust to physical count"]];
+        for(const [value,label] of choices){const option=element("option",label);option.value=value;kind.append(option);}
+        qty.type="number";qty.min="0";qty.max="1000000000";qty.step="any";qty.required=true;reason.required=true;reason.minLength=3;reason.maxLength=500;
+        for(const [label,control] of [["Movement",kind],["Quantity ("+m.unit+")",qty],["Reason / reference",reason]]){const holder=element("label",label);holder.append(control);move.append(holder);}
+        const submit=element("button","Record stock movement");submit.type="submit";move.append(submit);
+        const movementId=crypto.randomUUID();
+        move.onsubmit=async event=>{event.preventDefault();if(submit.disabled)return;if(!confirm("Record this stock movement for "+m.name+"?"))return;submit.disabled=true;
+          try{await api("record_material_movement",{request_id:movementId,material_id:m.id,kind:kind.value,amount:Number(qty.value),expected_stock:m.current_stock===null?null:Number(m.current_stock),reason:reason.value});$("status").textContent="Stock movement recorded.";await showOperationsSection(id);}
+          catch(error){showError(error);submit.disabled=false;}
+        };
+        card.append(edit,move);target.append(card);
+      }
+      target.append(element("h3","Original product recipes ("+recipes.length+")"),element("p","Review only. Catalogue mapping and approval are pending. No stock deductions use these recipes.","muted"));
+      const filter=element("select"),recipeList=element("div");
+      const all=element("option","All original product names");all.value="";filter.append(all);
+      for(const product of [...new Set(recipes.map(r=>r.original_product_name).filter(Boolean))].sort()){const opt=element("option",product);opt.value=product;filter.append(opt);}
+      function renderRecipes(){recipeList.replaceChildren();for(const r of recipes.filter(r=>!filter.value||r.original_product_name===filter.value)){const card=element("article",null,"item");card.append(element("h3",r.original_product_name||"Unnamed recipe"),details([["Material",r.material_name||"Missing / ambiguous"],["Quantity",r.quantity_required??"Not recorded"],["Unit",r.unit],["Review",r.review_status]]));recipeList.append(card);}}
+      filter.onchange=renderRecipes;target.append(filter,recipeList);renderRecipes();
+      target.append(element("h3","Recent stock movements (up to 200)"));
+      if(!movements.length)target.append(element("p","No verified stock movements yet.","muted"));
+      for(const m of movements){const card=element("article",null,"item");card.append(element("h3",m.material_name+" · "+m.movement_type),details([["Quantity change",m.quantity_delta],["Balance",m.balance_after],["Unit",m.unit],["Reason",m.reason],["Recorded by",m.recorded_by],["Date",displayDate(m.created_at)]]));target.append(card);}
       return;
     }
     if (id === "customers_leads") {
@@ -942,13 +1429,33 @@ async function showOperationsSection(id) {
         const card=element("article",null,"item");
         card.append(element("h3",lead.customer_name||"Unnamed enquiry"),
           details([["Phone",lead.phone_e164],["Stage",lead.stage],["Source",lead.source],["Assigned to",lead.assigned_to],["First message",lead.first_message]]));
+        if (lead.customer_id) {
+          card.append(element("p","Linked to customer","muted"));
+        } else if (data.lead_conversion_enabled && ["owner","manager"].includes(staffRole)) {
+          const convert=element("button","Convert to customer");
+          convert.type="button";
+          convert.disabled=!lead.phone_e164;
+          convert.onclick=async()=>{
+            if(!confirm("Link this lead to the matching customer or create a new customer record?"))return;
+            convert.disabled=true;
+            try {
+              await api("convert_lead",{lead_id:lead.id});
+              $("status").textContent="Lead linked to customer.";
+              await showOperationsSection("customers_leads");
+            } catch(error) {
+              showError(error);
+              convert.disabled=false;
+            }
+          };
+          card.append(convert);
+        }
         target.append(card);
       }
       return;
     }
     if (config.special === "finance") {
-      const canSubmit = ["owner","manager","accounts"].includes(staffRole);
-      const canReview = ["owner","accounts"].includes(staffRole);
+      const canSubmit = !phase2FinanceEnabled && ["owner","manager","accounts"].includes(staffRole);
+      const canReview = !phase2FinanceEnabled && ["owner","accounts"].includes(staffRole);
       $("payment-form").classList.toggle("hide",!canSubmit);
       if(canSubmit)await loadPaymentOrderOptions();
       target.append(element("h3","Payment records ("+(data.payments||[]).length+" shown)"));
@@ -1061,6 +1568,9 @@ async function showWorkflowStatus() {
       element("p", "No business actions recorded yet.", "muted"),
     );
 }
+const readyCreatePhotos=readyPhotoPicker($("ready-create-photos"));
+let readyCreateRequest=crypto.randomUUID();
+let savedStock=null;
 $("ready-form").onsubmit = async (e) => {
   e.preventDefault();
   const submit = e.currentTarget.querySelector("[type=submit]");
@@ -1073,18 +1583,18 @@ $("ready-form").onsubmit = async (e) => {
       selling_price_kes: $("ready-price").value || null,
       status: "Available",
       date_added: $("ready-date-added").value || null,
-      pilot_test: $("ready-pilot-test").checked,
+      request_id:readyCreateRequest,
     };
-    if (!payload.pilot_test) {
-      $("status").textContent = "For this controlled pilot, check 'This is a test item'. Live stock creation can be enabled after the pilot passes.";
-      return;
-    }
-    const saved = await api("create_ready_made", payload);
+    if(readyCreatePhotos.busy){$("status").textContent="Wait for the previews to finish.";return;}
+    savedStock ??= await api("create_ready_made",payload);
+    await readyCreatePhotos.save(savedStock.id);
     e.target.reset();
-    $("status").textContent = "Created test stock " + saved.item_code + " in Supabase. No Airtable or Excel sync.";
+    $("status").textContent="Created stock item "+savedStock.item_code+".";
+    savedStock=null;
+    readyCreateRequest=crypto.randomUUID();
     await showReadyMades();
   } catch (e) {
-    $("status").textContent = e.message;
+    $("status").textContent = savedStock?"Stock item saved. "+e.message+" Submit again to retry the photos.":e.message;
   } finally {
     submit.disabled = false;
   }
@@ -1102,6 +1612,30 @@ async function showLegacyOrders() {
   await showOrders();
 }
 
+let receiptSearchVersion=0;
+async function searchIssuedReceipts() {
+  const version=++receiptSearchVersion;
+  const target=$("phase2-receipt-results");
+  target.replaceChildren(element("p","Loading receipts…"));
+  try {
+    const {receipts}=await api("phase2_receipts&"+new URLSearchParams({q:$("phase2-receipt-query").value}));
+    if(version!==receiptSearchVersion)return;
+    target.replaceChildren();
+    if(!receipts.length)target.append(element("p","No matching showroom receipts."));
+    for(const receipt of receipts){
+      const card=element("article",null,"item");
+      card.append(element("h4",receipt.receipt_number),details([
+        ["Customer",receipt.customer],["Order",receipt.external_order_id],["Amount",money(receipt.amount_kes)],
+        ["Issued",displayDate(receipt.generated_at)],["WhatsApp",receipt.delivery_state||"Not sent"]
+      ]));
+      target.append(card);
+    }
+  } catch(error) {
+    if(version===receiptSearchVersion)target.replaceChildren(element("p",error.message));
+  }
+}
+$("phase2-receipt-search").onsubmit=event=>{event.preventDefault();void searchIssuedReceipts();};
+
 function selectTab(tab) {
   for (const button of document.querySelectorAll("nav button")) {
     const active = button.dataset.tab === tab;
@@ -1113,6 +1647,12 @@ function selectTab(tab) {
     panel.classList.toggle("hide", panel.id !== tab);
   $("status").textContent = "";
   if (tab === "orders") void showroom.refresh();
+  if (tab === "payments_receipts") {
+    const enabled=phase2FinanceEnabled && ["owner","manager"].includes(staffRole);
+    $("phase2-receipts").classList.toggle("hide",!enabled);
+    $("legacy-finance-instructions").classList.toggle("hide",phase2FinanceEnabled);
+    if(enabled)void searchIssuedReceipts();
+  }
   if (operationsViews[tab]) void showOperationsSection(tab);
   if ($("sidebar").classList.contains("is-open")) setDrawer(false);
   window.scrollTo(0, 0);
@@ -1120,7 +1660,7 @@ function selectTab(tab) {
 
 for (const button of document.querySelectorAll("nav button"))
   button.onclick = () => selectTab(button.dataset.tab);
-const showroom = bindShowroom({ api, money, role: () => staffRole, showLegacyOrders, enabled: false });
+const showroom = bindShowroom({ api, money, showLegacyOrders, isEnabled: () => showroomOrdersEnabled, financeEnabled: () => showroomManualPaymentsEnabled, role:()=>staffRole });
 for (const id of ["all-attention", "open-conversations", "notifications"])
   $(id).onclick = () => selectTab("handoffs");
 $("nav-open").onclick = () =>
@@ -1179,7 +1719,17 @@ if (hash.has("error") || query.has("error")) {
 }
 if (hash.get("type") === "recovery")
   $("recovery-panel").classList.remove("hide");
-sb.auth.onAuthStateChange((event) => {
+sb.auth.onAuthStateChange((event,session) => {
+  if (event==="SIGNED_OUT" && $("recovery-panel").classList.contains("hide")) {
+    showSignIn("Sign in again to continue.");
+  }
+  if (session && (event==="INITIAL_SESSION" || event==="SIGNED_IN") &&
+      $("recovery-panel").classList.contains("hide") && $("app").classList.contains("hide")) {
+    // Run outside the auth callback so SDK session calls can acquire its lock.
+    setTimeout(()=>{
+      if ($("recovery-panel").classList.contains("hide") && $("app").classList.contains("hide")) void refresh();
+    },0);
+  }
   if (event === "PASSWORD_RECOVERY") {
     $("app").classList.add("hide");
     $("login").classList.remove("hide");
@@ -1215,7 +1765,6 @@ $("signin").onclick = async () => {
     $("authmsg").textContent = error.message;
     return;
   }
-  await refresh();
 };
 $("signin-google").onclick = async () => {
   const button = $("signin-google");
@@ -1291,19 +1840,8 @@ $("addproduct").onsubmit = async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   const submit = form.querySelector("[type=submit]");
-  if (submit.disabled) return;
-  const photos = Array.from($("pphotos").files);
-  if (
-    photos.some(
-      (photo) =>
-        !["image/jpeg", "image/png", "image/webp"].includes(photo.type) ||
-        photo.size > 5242880 ||
-        photo.size < 10,
-    )
-  ) {
-    $("status").textContent = "Select JPG, PNG or WebP photos up to 5 MB each.";
-    return;
-  }
+  if (productSaving) return;
+  const removalPaths=[...removedProductPhotos];
   const payload = {
     name: $("pname").value,
     category: $("pcategory").value,
@@ -1311,49 +1849,60 @@ $("addproduct").onsubmit = async (event) => {
     starting_price_kes: $("pprice").value || null,
     availability: $("pavail").value,
   };
-  if (editingProductId) payload.product_id = editingProductId;
-  submit.disabled = true;
-  $("cancel-product-edit").disabled = true;
-  let productId;
-  let uploaded = 0;
+  if(editingProductId){
+    payload.product_id=editingProductId;
+    payload.expected_version=editingProductVersion;
+    payload.remove_photo_paths=removalPaths;
+  }
+  productSaving=true;
+  submit.disabled=true;
+  $("cancel-product-edit").disabled=true;
+  $("pphotos").disabled=true;
+  if(editingProductSnapshot)renderEditProductPhotos(editingProductSnapshot);
+  renderPendingProductPhotos();
+  let saved=null,uploaded=0;
   try {
-    const saved = await api(
-      editingProductId ? "update_product" : "create_product",
-      payload,
-    );
-    productId = saved.id;
-    for (const photo of photos) {
-      await uploadPhoto(productId, photo);
-      uploaded++;
+    saved=await api(editingProductId?"update_product":"create_product",payload);
+    editingProductId=saved.id;
+    editingProductVersion=saved.version;
+    removedProductPhotos.clear();
+    for(const item of [...pendingProductPhotos]){
+      try{
+        item.error="";
+        item.prepared??=await preparePhoto(item.original);
+        const result=await uploadPhoto(saved.id,item.prepared);
+        editingProductVersion=result.version;
+        pendingProductPhotos.splice(pendingProductPhotos.indexOf(item),1);
+        uploaded++;
+      }catch(error){item.error=error.message||"Upload failed";}
+      renderPendingProductPhotos();
     }
-    resetProductForm();
-    $("status").textContent =
-      "Saved product draft with " +
-      uploaded +
-      " new photo(s). Review required before AI visibility.";
-    await refresh();
-  } catch (error) {
-    if (productId) {
-      editingProductId = productId;
-      $("product-form-title").textContent = "Edit " + payload.name;
+    if(pendingProductPhotos.length){
+      $("product-form-title").textContent="Edit "+payload.name;
       $("cancel-product-edit").classList.remove("hide");
-      $("pphotos").value = "";
-      $("status").textContent =
-        "Draft saved. " +
-        uploaded +
-        " of " +
-        photos.length +
-        " photos uploaded. Select the remaining photos and save again. " +
-        error.message;
-      await refresh();
-    } else showError(error);
-  } finally {
-    submit.disabled = false;
-    $("cancel-product-edit").disabled = false;
+      const {product}=await api("product_detail&"+new URLSearchParams({id:saved.id}));
+      editingProductVersion=product.version;
+      renderEditProductPhotos(product);
+      $("status").textContent="Draft saved. "+uploaded+" photo(s) added; "+pendingProductPhotos.length+" failed. Review the failed files and save again to retry.";
+    } else {
+      resetProductForm();
+      $("status").textContent="Product draft saved. "+uploaded+" photo(s) added; "+removalPaths.length+" removed. Review and approve before AI visibility.";
+    }
+    await showProducts();
+  }catch(error){
+    if(saved){
+      $("product-form-title").textContent="Edit "+payload.name;
+      $("cancel-product-edit").classList.remove("hide");
+      editingProductSnapshot=null;
+      $("existing-product-photos").replaceChildren(element("p","Reopen the product to refresh saved photos.","muted"));
+      $("status").textContent="Draft saved. "+error.message+" Reopen the product if its photos cannot be refreshed.";
+    }else showError(error);
+  }finally{
+    productSaving=false;
+    submit.disabled=false;
+    $("cancel-product-edit").disabled=false;
+    $("pphotos").disabled=false;
+    if(editingProductSnapshot)renderEditProductPhotos(editingProductSnapshot);
+    renderPendingProductPhotos();
   }
 };
-if (
-  hash.get("type") !== "recovery" &&
-  (await sb.auth.getSession()).data.session
-)
-  refresh();

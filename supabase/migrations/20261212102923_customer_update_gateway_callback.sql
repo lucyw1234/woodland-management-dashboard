@@ -1,0 +1,1 @@
+alter table woodland.customer_update_jobs add column delivery_token uuid,add column delivery_attempt_id uuid;
