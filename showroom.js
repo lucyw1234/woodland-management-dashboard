@@ -5,8 +5,9 @@ const paymentMethodLabel = value => ({...paymentMethods,other:"Other approved me
 const transport = {free:"Free Delivery",client:"Client Pays Transport",shared:"Shared Transport, 50/50"};
 const statuses = {draft:"Draft",received:"Received","in production":"In Production",ready:"Ready",delivered:"Delivered",cancelled:"Cancelled"};
 
-const lifecycleLabels={received:"Received",pending:"Pending Order",production:"In Production",fabrication:"In Fabrication",ready:"Ready",delivered:"Delivered"};
+const lifecycleLabels={received:"Received",pending:"Pending Order",production:"Pending Fabrication",fabrication:"In Fabrication",ready:"Ready to Be Delivered",delivered:"Delivered"};
 const workLabels={not_required:"Not required",pending:"Pending",in_progress:"In progress",completed:"Completed"};
+const frameLabels={...workLabels,completed:"Frames ready"};
 const byId = (id) => document.getElementById(id);
 const node = (tag,text) => {
   const item = document.createElement(tag);
@@ -383,13 +384,18 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     if(role()==="sales"||!row.sales_type||["delivered","cancelled"].includes(current)) return label;
     const select=node("select");
     select.setAttribute("aria-label","Order status for "+(shortOrderReference(row.external_order_id)||row.id));
-    select.style.minWidth="145px";
-    select.add(new Option(label||"Select status",current));
-    select.options[0].disabled=true;
-    const choices={...lifecycleLabels};
-    if(row.sales_type!=="custom"){delete choices.production;delete choices.fabrication;}
-    if(current!=="ready") delete choices.delivered;
-    for(const [key,name] of Object.entries(choices)) if(key!==current) select.add(new Option(name,key));
+    select.className="showroom-stage-select";
+    // Frames ready is an action between the fabrication queue and active fabrication.
+    const entries=Object.entries(lifecycleLabels);
+    if(row.sales_type==="custom") entries.splice(entries.findIndex(([key])=>key==="fabrication"),0,["frames_ready","Frames ready"]);
+    if(!entries.some(([key])=>key===current)) select.add(new Option(label||"Select status",current));
+    for(const [key,name] of entries) {
+      const option=new Option(name,key);
+      option.disabled=key===current || (key==="delivered"&&current!=="ready") ||
+        (row.sales_type!=="custom"&&["production","fabrication"].includes(key)) ||
+        (key==="frames_ready"&&(["ready","delivered","cancelled"].includes(current)||["completed","not_required"].includes(row.frame_work_status)));
+      select.add(option);
+    }
     select.value=current;
     select.onchange=async()=>{
       const stage=select.value;
@@ -399,7 +405,13 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       }
       select.disabled=true;
       try {
-        await api("showroom_quick_status",{id:row.id,version:row.version,stage,delivery_confirmed:stage==="delivered"});
+        if(stage==="frames_ready") {
+          // The existing audited lifecycle operation updates both fields atomically.
+          // It preserves the order's payments, delivery dates and consent.
+          await api("showroom_save",{id:row.id,version:row.version,operation:"lifecycle",operational_status:"production",frame_work_status:"completed",fabrication_status:"in_progress"});
+        } else {
+          await api("showroom_quick_status",{id:row.id,version:row.version,stage,delivery_confirmed:stage==="delivered"});
+        }
         await refresh();
         const notice=node("p","Order status updated.");
         notice.setAttribute("role","status");
@@ -435,42 +447,43 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       const rows=data.orders;
       if (!rows.length) results.replaceChildren(node("p","No matching orders."));
       else if (view==="fabric") results.replaceChildren(table(
-        ["Order","Customer","Product","Colour","Fabric code","Supplier","Photo","Purchase status"],
-        rows.map(r=>[orderButton(r),r.customer_name,r.product_name,r.colour,r.fabric_code,r.fabric_source,
+        ["Order","Customer","Product","Colour","Fabric code","Supplier","Photo","Purchase status","Status"],
+        rows.map(r=>[orderCell(r),r.customer_name,r.product_name,r.colour,r.fabric_code,r.fabric_source,
           r.fabric_photo?photo(r.fabric_photo,"View fabric",true):"—",
           button("Mark purchased",async (event)=>{
             const control=event.currentTarget;
             control.disabled=true;
             try {await api("showroom_save",{id:r.id,version:r.version,operation:"fabric_bought"});await refresh();}
             catch(error){control.disabled=false;results.prepend(node("p",errorText(error)));}
-          })])));
+          }),quickStatus(r)])));
       else if (view==="frames") results.replaceChildren(table(
-        ["Order","Customer","Furniture","Frame Description","Frame work","Inspiration photos","Served by"],
+        ["Order","Customer","Furniture","Frame Description","Framework status","Inspiration photos","Served by"],
         rows.map(r=>{
           const gallery=node("div");
           gallery.className="showroom-gallery";
           for(const id of r.inspiration_photos||[]) gallery.append(photo(id,"Inspiration photograph"));
-          return [orderButton(r),r.customer_name,r.product_name,r.frame,workLabels[r.frame_work_status],gallery,r.served_by_name];
+          const framework=node("div");
+          framework.append(quickStatus(r));
+          const label=node("small",frameLabels[r.frame_work_status]||"Not specified");
+          label.className="showroom-frame-note";
+          framework.append(label);
+          return [orderCell(r),r.customer_name,r.product_name,r.frame,framework,gallery,r.served_by_name];
         })));
       else if(view==="installments") results.replaceChildren(table(
-        ["Order and payment history","Customer","Furniture",...financialColumns,"Deposit (recorded)","Payment progress (recorded)","Agreed period","Next instalment"],
+        ["Order and payment history","Customer","Furniture",...financialColumns,"Deposit (recorded)","Payment progress (recorded)","Agreed period","Next instalment","Status"],
         rows.map(r=>{
           const payable=Number(r.total_payable_kes);
           const paid=paymentAmounts(r).paid;
           const progress=payable>0?Math.min(100,Math.round(100*paid/payable)):null;
           const progressLabel=progress===null?"—":progress===100&&paymentAmounts(r).balance===0?
             "100% · Fully paid":progress+"%";
-          return [orderButton(r),r.customer_name,r.product_name,...paymentColumns(r),money(r.recorded_deposit_kes??r.verified_deposit_kes),progressLabel,r.instalment_period,r.next_instalment_date];
+          return [orderCell(r),r.customer_name,r.product_name,...paymentColumns(r),money(r.recorded_deposit_kes??r.verified_deposit_kes),progressLabel,r.instalment_period,r.next_instalment_date,quickStatus(r)];
         }),[3,4,5,7]));
       else results.replaceChildren(table(
         ["Order","Customer","Product",...financialColumns,"Status","Delivery arrangement","Expected delivery","Served by"],
         rows.map(r=>{
-          const customer=node("div");
-          const contact=contactActions(role);
-          contact.update(r.customer_phone);
-          customer.append(node("span",r.customer_name),contact.actions);
           const stage=quickStatus(r);
-          return [orderButton(r),customer,r.product_name,...paymentColumns(r),stage,[r.handover_method==="collection"?"Showroom collection":r.handover_method==="delivery"?"Delivery":null,r.direct_transport==="true"?"Customer pays carrier directly":transport[r.transport_agreement]].filter(Boolean).join(" · "),
+          return [orderCell(r),r.customer_name,r.product_name,...paymentColumns(r),stage,[r.handover_method==="collection"?"Showroom collection":r.handover_method==="delivery"?"Delivery":null,r.direct_transport==="true"?"Customer pays carrier directly":transport[r.transport_agreement]].filter(Boolean).join(" · "),
             nairobi(r.delivery_date,Boolean(r.scheduled_delivery_time)),r.served_by_name];
         }),[3,4,5]));
       byId("showroom-pagination").hidden=!page&&!data.more;
@@ -480,6 +493,14 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     } catch (error) {
       if (serial===listRequest) results.replaceChildren(node("p",errorText(error)),button("Retry",refresh));
     }
+  }
+  function orderCell(row) {
+    const cell=node("div");
+    cell.className="showroom-order-cell";
+    const contact=contactActions(role);
+    contact.update(row.customer_phone);
+    cell.append(orderButton(row),contact.actions);
+    return cell;
   }
   function orderButton(row) {
     return button(shortOrderReference(row.external_order_id) || "Order "+row.id.slice(0,8),async()=>{
@@ -531,8 +552,15 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     if(!delivered) lifecycle.querySelector('option[value="delivered"]').disabled=true;
     else for(const option of lifecycle.options) option.disabled=option.value!=="delivered";
     if(order.sales_type==="custom"){
-      field(fields,"Frame work","frame_work_status",order.frame_work_status,{choices:workLabels,placeholder:"Unspecified"});
-      field(fields,"Fabrication","fabrication_status",order.fabrication_status,{choices:workLabels,placeholder:"Unspecified"});
+      const frame=field(fields,"Framework status","frame_work_status",order.frame_work_status,{choices:frameLabels,placeholder:"Unspecified"});
+      const fabrication=field(fields,"Fabrication","fabrication_status",order.fabrication_status,{choices:workLabels,placeholder:"Unspecified"});
+      // Choosing Frames ready in the detail editor has the same meaning as in the queue.
+      frame.addEventListener("change",()=>{
+        if(frame.value==="completed"&&!delivered&&lifecycle.value!=="ready"){
+          lifecycle.value="production";
+          fabrication.value="in_progress";
+        }
+      });
     }
     if(order.sales_type==="repair"){
       field(fields,"Repair progress","repair_progress",order.repair_progress,{choices:{pending:"Repair pending",in_progress:"Repair in progress",completed:"Repair completed"},placeholder:"Unspecified"});

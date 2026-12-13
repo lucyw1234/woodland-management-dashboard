@@ -74,8 +74,8 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
           and case $3
             when 'fabric' then o.fabric_required and not o.fabric_bought and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
             when 'frames' then o.sales_type='custom' and o.frame_work_status in ('pending','in_progress') and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
-            when 'production' then (o.sales_type='custom' or o.sales_type is null) and (o.operational_status='production' or (o.operational_status is null and lower(o.status) in ('in production','in_production'))) and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
-            when 'fabrication' then o.sales_type='custom' and o.fabrication_status='in_progress' and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
+            when 'production' then (o.sales_type='custom' or o.sales_type is null) and ${displayStatus}='production'
+            when 'fabrication' then o.sales_type='custom' and ${displayStatus}='fabrication'
             when 'ready' then (o.operational_status='ready' or (o.operational_status is null and lower(o.status)='ready')) and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
             when 'installments' then o.payment_arrangement='installments' and lower(o.status)<>'cancelled'
             when 'delivered' then lower(o.status)<>'cancelled' and (lower(o.status)='delivered' or o.operational_status='delivered')
