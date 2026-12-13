@@ -1,3 +1,4 @@
+import { salesMayUse, scrubContact } from "./sales-access.ts";
 import { acceptanceQuery, phase2, phase2FinanceEnabled, manualPaymentsEnabled, receiptDeliveryUpdate } from "./phase2.ts";
 import { customerUpdateWorker, customerUpdateResult } from "./customer-updates.ts";
 import { showroom } from "./showroom.ts";
@@ -22,9 +23,10 @@ function photoList(value) {
     : [];
 }
 
-async function cataloguePhotos(rows) {
+async function cataloguePhotos(rows, sales=false) {
   const products = rows.map(row => ({
     ...row,
+    ...(sales?{name:scrubContact(row.name),description:scrubContact(row.description),category:scrubContact(row.category)}:{}),
     image_urls: photoList(row.image_urls),
     published_image_urls: row.catalog_approved ? photoList(row.published_image_urls) : [],
     preview_image_urls: [] as (string | null)[],
@@ -83,6 +85,25 @@ Deno.serve(async(req)=>{
     }
     if(!staff.length)return reply({error:"Account not authorised for Woodland staff access"},403);
     const me=staff[0];
+    if(me.role==="sales"&&!salesMayUse(req.method,action))return reply({error:"This action requires manager or owner access"},403);
+    if(action==="sales_profiles"){
+      if(me.role!=="owner")return reply({error:"Owner access required"},403);
+      if(req.method==="GET")return reply({profiles:await query("select id,email,display_name,active,auth_user_id is not null as linked from woodland.staff_accounts where role='sales' order by display_name")});
+      if(req.method!=="POST")return reply({error:"Method not allowed"},405);
+      const b=await req.json();
+      if(b.operation==="create"){
+        const email=String(b.email||"").trim().toLowerCase(),name=String(b.display_name||"").trim();
+        if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||name.length<2||name.length>100)return reply({error:"Enter a valid name and email"},400);
+        const [created]=await query("insert into woodland.staff_accounts(email,display_name,role,active) select $1,$2,'sales',true where not exists(select 1 from woodland.staff_accounts where lower(email)=$1) on conflict(email) do nothing returning id",[email,name]);
+        if(!created)return reply({error:"An account already exists for this email"},409);
+        return reply(created);
+      }
+      if(b.operation==="set_active"&&typeof b.active==="boolean"&&/^[0-9a-f-]{36}$/i.test(String(b.id||""))){
+        const [changed]=await query("update woodland.staff_accounts set active=$2 where id=$1::uuid and role='sales' returning id",[b.id,b.active]);
+        return changed?reply(changed):reply({error:"Sales profile not found"},404);
+      }
+      return reply({error:"Invalid sales profile action"},400);
+    }
     if(action?.startsWith("phase2_qa_")){
       const [scope]=await query(`select c.recipient,c.order_id from woodland_qa.release_control c
         join woodland_qa.staff_accounts a on a.id=$1
@@ -109,6 +130,10 @@ Deno.serve(async(req)=>{
       return await showroom(req,u,action,me,query,reply,BASE);
     }
     if(req.method==="GET"&&action==="overview"){
+      if(me.role==="sales"){
+        const [counts]=await query("select (select count(*) from woodland.products)::int products,(select count(*) from woodland.orders)::int orders,(select count(*) from woodland.ready_mades where status='Available' and source is distinct from 'dashboard_pilot_test')::int available_stock");
+        return reply({...counts,display_name:me.display_name,role:me.role,phase2_finance_enabled:phase2Enabled,showroom_manual_payments_enabled:await manualPaymentsEnabled(BASE,query),showroom_orders_enabled:showroomOperationsEnabled});
+      }
       const x=await query("select (select count(*) from woodland.products)::int products,(select count(*) from woodland.leads)::int leads,(select count(*) from woodland.handoff_requests where request_status in ('pending','acknowledged'))::int handoffs");
       return reply({...x[0],role:me.role,phase2_finance_enabled:phase2Enabled,showroom_manual_payments_enabled:await manualPaymentsEnabled(BASE,query),showroom_orders_enabled:showroomOperationsEnabled && ["owner","manager","sales"].includes(me.role)});
     }
@@ -133,11 +158,11 @@ Deno.serve(async(req)=>{
         if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(pid))return reply({error:"Invalid product"},400);
         const rows=await query("select "+columns+" from woodland.products p where p.id=$1::uuid",[pid]);
         if(!rows.length)return reply({error:"Product not found"},404);
-        return reply({product:(await cataloguePhotos(rows))[0]});
+        return reply({product:(await cataloguePhotos(rows,me.role==="sales"))[0]});
       }
       if(!u.searchParams.has("page")){
         const rows=await query("select "+columns+" from woodland.products p order by p.updated_at desc,p.id desc limit 100");
-        return reply({products:await cataloguePhotos(rows)});
+        return reply({products:await cataloguePhotos(rows,me.role==="sales")});
       }
       const page=Number(u.searchParams.get("page"));
       const filter=u.searchParams.get("filter")||"all";
@@ -162,9 +187,13 @@ Deno.serve(async(req)=>{
       const [counts]=await query("select count(*)::int as total,count(*) filter(where not catalog_approved)::int as drafts from woodland.products");
       const [matched]=await query(`select count(*)::int as total from woodland.products p where ${condition}`,[search,filter,category]);
       const categories=await query(`select ${categoryExpr} as category,count(*)::int as total from woodland.products p group by 1 order by 1`);
-      return reply({products:await cataloguePhotos(rows.slice(0,24)),page,has_more:rows.length>24,draft_count:Number(counts?.drafts??0),total_count:counts.total,matched_count:matched.total,category_counts:categories});
+      return reply({products:await cataloguePhotos(rows.slice(0,24),me.role==="sales"),page,has_more:rows.length>24,draft_count:Number(counts?.drafts??0),total_count:counts.total,matched_count:matched.total,category_counts:categories});
     }
     if(req.method==="GET"&&action==="ready_mades"){
+      if(me.role==="sales"){
+        const rows=await query("select id,item_code,name,colour,status,selling_price_kes,(select count(*)::int from woodland.ready_made_photos a where a.ready_made_id=r.id) photo_count from woodland.ready_mades r where status in ('Available','Reserved') and source is distinct from 'dashboard_pilot_test' order by name,id");
+        return reply({ready_mades:rows.map(r=>({...r,name:scrubContact(r.name),colour:scrubContact(r.colour)}))});
+      }
       const rows=await query("select id,item_code,airtable_record_id,name,colour,status,selling_price_kes,date_added,date_sold,reservation_reference,source,updated_at,(select count(*)::int from woodland.ready_made_photos a where a.ready_made_id=r.id) photo_count from woodland.ready_mades r order by updated_at desc limit 100");
       return reply({ready_mades:rows});
     }

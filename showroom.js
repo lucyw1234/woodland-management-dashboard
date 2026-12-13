@@ -156,8 +156,8 @@ function contactActions(role=()=> "") {
   return {actions,update(value) {
     const phone=normalizedPhone(value);
     actions.replaceChildren();
-    actions.hidden=!phone;
-    if (!phone) return;
+    actions.hidden=!phone||role()==="sales";
+    if (!phone||role()==="sales") return;
     const business=role()==="owner" && (/Android/i.test(navigator.userAgent) || navigator.userAgentData?.platform==="Android");
     const whatsapp=business
       ? "intent://send?phone="+phone.slice(1)+"#Intent;scheme=whatsapp;package=com.whatsapp.w4b;end"
@@ -283,6 +283,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
   const filter=byId("showroom-status");
  
   let page=0, view="all", listRequest=0, openRequest=0, timer, busy=false;
+  const salesRole=()=>role()==="sales";
   options(sales,types,"All sales types");
   options(filter,{...lifecycleLabels,draft:"Draft",cancelled:"Cancelled"},"All statuses");
   const get=(action,params={})=>api(action+"&"+new URLSearchParams(params));
@@ -435,6 +436,16 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     byId("showroom-new").disabled=!enabled;
     byId("showroom-status-label").hidden=view!=="all";
     for (const control of [search,sales,filter]) control.disabled=!enabled;
+    if(salesRole()){
+      view="all";
+      byId("showroom-status-label").hidden=true;
+      for(const tab of document.querySelectorAll("[data-order-view]"))tab.hidden=tab.dataset.orderView!=="all";
+      filter.value="";
+      byId("showroom-status-label").hidden=true;
+      search.placeholder="Customer name, order number or furniture";
+    }else{
+      for(const tab of document.querySelectorAll("[data-order-view]"))tab.hidden=false;
+    }
     if (!enabled) {
       results.replaceChildren(node("p",unavailable));
       return;
@@ -480,11 +491,11 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
           return [orderCell(r),r.customer_name,r.product_name,...paymentColumns(r),money(r.recorded_deposit_kes??r.verified_deposit_kes),progressLabel,r.instalment_period,r.next_instalment_date,quickStatus(r)];
         }),[3,4,5,7]));
       else results.replaceChildren(table(
-        ["Order","Customer","Product",...financialColumns,"Status","Delivery arrangement","Expected delivery","Served by"],
+        ["Order","Customer","Product",...financialColumns,"Status","Delivery arrangement","Expected delivery","Served by","Payment"],
         rows.map(r=>{
           const stage=quickStatus(r);
           return [orderCell(r),r.customer_name,r.product_name,...paymentColumns(r),stage,[r.handover_method==="collection"?"Showroom collection":r.handover_method==="delivery"?"Delivery":null,r.direct_transport==="true"?"Customer pays carrier directly":transport[r.transport_agreement]].filter(Boolean).join(" · "),
-            nairobi(r.delivery_date,Boolean(r.scheduled_delivery_time)),r.served_by_name];
+            nairobi(r.delivery_date,Boolean(r.scheduled_delivery_time)),r.served_by_name,financeEnabled()&&r.sales_type&&r.terms_confirmed&&r.status?.toLowerCase()!=="cancelled"&&paymentAmounts(r).balance>0?button("Record Payment",()=>openOrder(r.id,true)):""];
         }),[3,4,5]));
       byId("showroom-pagination").hidden=!page&&!data.more;
       byId("showroom-page").textContent="Page "+(page+1);
@@ -504,7 +515,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
   }
   function orderButton(row) {
     return button(shortOrderReference(row.external_order_id) || "Order "+row.id.slice(0,8),async()=>{
-      if (!row.sales_type) {
+      if (!row.sales_type && !salesRole()) {
         try {await showLegacyOrders(row.id);byId("showroom-legacy").scrollIntoView({block:"nearest"});}
         catch(error){results.prepend(node("p",errorText(error)));}
         return;
@@ -512,7 +523,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       await openOrder(row.id);
     });
   }
-  async function openOrder(id) {
+  async function openOrder(id,focusPayment=false) {
     const serial=++openRequest;
     if (!dialog.open) dialog.showModal();
     editor.replaceChildren();
@@ -522,15 +533,69 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       const [detail,staff]=await Promise.all([get("showroom_order",{id}),api("showroom_staff")]);
       if (serial!==openRequest) return;
       say("");
-      render(detail.order.sales_type,staff,detail);
+      if(salesRole())renderSalesOrder(detail);
+      else render(detail.order.sales_type,staff,detail);
+      if(focusPayment && financeEnabled()) {
+        // Finance history loads asynchronously; wait for the rendered payment form.
+        const focus=()=>{const target=editor.querySelector("[data-record-payment]");if(target){target.click();target.scrollIntoView({block:"center"});return true;}return false;};
+        if(!focus()){
+          const observer=new MutationObserver(()=>{if(focus()||serial!==openRequest)observer.disconnect();});
+          observer.observe(editor,{childList:true,subtree:true});
+          setTimeout(()=>observer.disconnect(),8000);
+        }
+      }
     } catch(error){if(serial===openRequest)say(errorText(error));}
   }
-  async function newOrder() {
+  function renderSalesOrder(detail) {
+    const order=detail.order;
+    const specs=order.customer_specifications||{};
+    byId("showroom-dialog-title").textContent=shortOrderReference(order.external_order_id)||"Order";
+    editor.replaceChildren();
+    const summary=node("section");
+    summary.append(node("h3",order.customer_name||"Customer"),node("p",(order.showroom_product||order.product_name||"Furniture")+" · "+quickStatus(order)),
+      node("p","Served by: "+(order.served_by_name||"Not recorded")),financialSummary(order));
+    editor.append(summary);
+    if(!["delivered","cancelled"].includes(String(order.status).toLowerCase())&&order.display_status!=="delivered"){
+      const form=node("form");
+      const fields=group(form,"Furniture details");
+      field(fields,"Colour","colour",specs.colour,{maxLength:120});
+      field(fields,"Additional details","extras",specs.extras,{maxLength:2000,textarea:true,wide:true});
+      if(order.sales_type==="custom"){
+        const measurement=field(fields,"Measurement type","measurement_type",specs.measurement_type||"standard",{choices:{standard:"Standard",custom:"Custom"},required:true});
+        const dimensions=field(fields,"Dimensions","dimensions",specs.dimensions,{maxLength:160});
+        const units=field(fields,"Units","units",specs.units,{choices:{cm:"cm",mm:"mm",m:"m",in:"in",ft:"ft"}});
+        const change=()=>{for(const control of [dimensions,units]){control.disabled=measurement.value!=="custom";control.required=!control.disabled;control.parentElement.hidden=control.disabled;}};
+        measurement.onchange=change;change();
+      }
+      const save=node("button","Save furniture details");
+      save.type="submit";
+      form.append(save);
+      form.onsubmit=event=>{
+        event.preventDefault();
+        const data=Object.fromEntries(new FormData(form));
+        const changes={};
+        for(const [key,value] of Object.entries(data))if(value!==String(specs[key]??(key==="measurement_type"?"standard":"")))changes[key]=value;
+        if(!Object.keys(changes).length){say("No changes to save.");return;}
+        return run(async()=>{
+          await api("showroom_save",{id:order.id,version:order.version,operation:"sales_edit",customer_specifications:changes});
+          await openOrder(order.id);await refresh();say("Furniture details saved.");
+        });
+      };
+      editor.append(form);
+    }
+    if(financeEnabled())void showFinance(order);
+  }
+  async function newOrder(stockItem=null) {
     const serial=++openRequest;
     byId("showroom-dialog-title").textContent="New Order";
     editor.replaceChildren(node("h3","Choose a sales type"));
     say("");
     dialog.showModal();
+    if(stockItem&&stockItem.id) {
+      try {const staff=await api("showroom_staff");if(serial===openRequest)render("ready_made",staff,{stockItem});}
+      catch(error){say(errorText(error));}
+      return;
+    }
     for (const [type,label] of Object.entries(types)) {
       editor.append(button(label,async()=>{
         dialog.scrollTop=0;
@@ -569,7 +634,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
   }
   function render(type,staff,detail={}) {
     const enabled=isEnabled();
-    const order=detail.order || {sales_type:type};
+    const order=detail.order || {sales_type:type,quoted_total_kes:detail.stockItem?.selling_price_kes};
     const id=order.id || (enabled ? crypto.randomUUID() : null);
     const locked=Boolean(order.id && order.status!=="draft");
     const closed=locked;
@@ -590,7 +655,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       async q=>(await get("showroom_customers",{q})).customers,
       item=>[item.full_name,item.phone].filter(Boolean).join(" · "));
     const name=field(customer,"New customer name","customer_name",null,{maxLength:160});
-    const phone=field(customer,"New customer phone","customer_phone",null,{type:"tel",maxLength:40});
+    const phone=field(customer,salesRole()?"Customer phone (for receipt delivery only)":"New customer phone","customer_phone",null,{type:"tel",maxLength:40});
     const updateCustomer=()=>{
       for(const input of [name,phone]){
         input.required=!existing.select.value;
@@ -612,14 +677,14 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     if(locked) customer.prepend(node("p",[order.customer_name,order.customer_phone].filter(Boolean).join(" · ")));
     const permission=field(customer,"Customer agrees to receive receipts and order updates on WhatsApp","customer_updates_consent",Boolean(order.customer_updates_phone),{type:"checkbox",wide:true});
     field(customer,"Platform source","platform_source",order.platform_source,{choices:sources,required:true});
-    field(customer,"Served by","showroom_staff_code",order.showroom_staff_code||(!order.id&&staff.showroom_me)||"",{
+    if(!salesRole())field(customer,"Served by","showroom_staff_code",order.showroom_staff_code||(!order.id&&staff.showroom_me)||"",{
       choices:staffOptions,required:!order.id||!order.served_by,
       placeholder:order.served_by_name ? "Keep "+order.served_by_name : "Choose staff"
     });
 
     const product=group(form,"Furniture");
     if(type==="ready_made"){
-      const stock=lookup(product,"Stock item","ready_made_id",order.ready_made_id ?
+      const stock=lookup(product,"Stock item","ready_made_id",detail.stockItem?{id:detail.stockItem.id,label:[detail.stockItem.item_code,detail.stockItem.name].join(" · ")}:order.ready_made_id ?
         {id:order.ready_made_id,label:[order.item_code,order.showroom_product].filter(Boolean).join(" · ")}:null,
         async q=>(await get("showroom_stock",{q})).items,item=>[item.item_code,item.name,item.status].filter(Boolean).join(" · "));
       stock.select.required=true;
@@ -647,8 +712,8 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     field(product,"Extras","extras",specs.extras,{maxLength:2000,textarea:true,rows:2,wide:true});
 
     const fabric=group(form,"Fabric procurement");
-    field(fabric,"Colour","colour",specs.colour,{maxLength:120});
-    const fabricRequired=field(fabric,"Fabric required","fabric_required",order.fabric_required,{type:"checkbox",wide:true});
+    field(salesRole()?product:fabric,"Colour","colour",specs.colour,{maxLength:120});
+    const fabricRequired=field(salesRole()?product:fabric,"Fabric required","fabric_required",order.fabric_required,{type:"checkbox",wide:true});
     const fabricFields=[
       field(fabric,"Fabric bought","fabric_bought",order.fabric_bought,{type:"checkbox",wide:true}),
       field(fabric,"Fabric code","fabric_code",order.fabric_code,{maxLength:120}),
@@ -657,6 +722,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
  
     ];
 
+    if(salesRole()){fabric.closest("fieldset").hidden=true;for(const control of fabric.querySelectorAll("input,select,textarea"))control.disabled=true;}
     const pricing=group(form,"Payment");
     const stack=node("div");
     stack.className="showroom-payment-fields showroom-wide";
@@ -728,7 +794,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
 
     const delivery=group(form,type==="custom"?"Production and delivery":"Delivery");
     if(type==="custom"){
-      field(delivery,"Production ready","production_ready",order.production_ready,{type:"checkbox"});
+      if(!salesRole())field(delivery,"Production ready","production_ready",order.production_ready,{type:"checkbox"});
       field(delivery,"Production timeline (days)","timeline_days",order.timeline_days,{type:"number",min:0,max:3650,disabled:locked});
     }
     const handover=field(delivery,"Delivery or showroom collection","handover_method",order.handover_method,{choices:{delivery:"Delivery",collection:"Showroom collection"}});
@@ -747,6 +813,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
 
 
     const media=group(form,"Photos");
+    if(salesRole())media.closest("fieldset").hidden=true;
     const files=new Map();
     const fabricPhotoGroup=node("section");
     for(const [kind,label] of [["inspiration","Inspiration photos"],["repair","Repair photos"],["fabric","Fabric photos"]]){
@@ -760,7 +827,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       for(const attachment of detail.attachments || []){
         if(attachment.kind===kind) previews.append(photo(attachment.id,label));
       }
-      if(!closed && enabled){
+      if(!closed && enabled && !salesRole()){
         const tools=node("div");
         tools.className="showroom-actions";
         const error=node("p");
@@ -813,7 +880,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     }
     fabricRequired.onchange=()=>{
       for(const input of fabricFields){
-        input.disabled=!fabricRequired.checked || closed;
+        input.disabled=!fabricRequired.checked || closed || salesRole();
         input.parentElement.hidden=!fabricRequired.checked;
       }
       fabricPhotoGroup.hidden=!fabricRequired.checked && !(detail.attachments || []).some(item=>item.kind==="fabric");
@@ -829,7 +896,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     const controls=node("div");
     controls.className="showroom-actions";
     if(closed&&!deferred&&role()!=="sales") portalLifecycle();
-    else if(!closed&&!deferred) lifecycleFields(group(form,"Order progress"),order,order.id?null:"received");
+    else if(!closed&&!deferred&&!salesRole()) lifecycleFields(group(form,"Order progress"),order,order.id?null:"received");
     form.append(controls);
     function portalLifecycle() {
       if(!enabled || ["cancelled"].includes(order.status.toLowerCase())) return;
@@ -904,7 +971,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       if(Number(form.dataset.preparing)>0){say("Wait for the photograph previews to finish.");return;}
       const photos=[...files].flatMap(([kind,items])=>kind==="fabric"&&!fabricRequired.checked?[]:
         items.map(file=>({kind,file})));
-      for(const key of ["production_ready","fabric_required","fabric_bought"])if(form.elements.namedItem(key))data[key]=Boolean(data[key]);
+      for(const key of ["production_ready","fabric_required","fabric_bought"])if(form.elements.namedItem(key)&&(!salesRole()||key==="fabric_required"))data[key]=Boolean(data[key]);
       if(!data.fabric_required)for(const key of ["fabric_code","fabric_source"])data[key]=null;
       if(locked){delete data.customer_id;delete data.ready_made_id;}
       if(!amountLocked&&Number(data.initial_payment_kes||0)<=0){delete data.initial_method;delete data.initial_reference;}
@@ -917,7 +984,8 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
           savedRecord=await api("showroom_save",{...details,
             operation:order.id||savedRecord?"edit":"create",version:savedRecord?.version||order.version});
           lastSavedDetails=serialized;
-          if(savedRecord.customer_id && !details.customer_id){
+          if(salesRole()){phone.value="";name.value="";}
+          if(!salesRole() && savedRecord.customer_id && !details.customer_id){
             existing.recordsById.set(savedRecord.customer_id,{phone:phone.value});
             existing.select.add(new Option([name.value,phone.value].join(" · "),savedRecord.customer_id));
             existing.select.value=savedRecord.customer_id;
@@ -1000,11 +1068,15 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       if (order.confirmed_at && !["draft","cancelled"].includes(order.status.toLowerCase())) {
         const form=node("form");
         form.hidden=true;
-        section.append(button("Record Payment",()=>{form.hidden=!form.hidden;}),form);
+        const record=button("Record Payment",()=>{form.hidden=!form.hidden;});
+        record.dataset.recordPayment="true";
+        section.append(record,form);
         const groupFields=group(form,"Record Payment");
         const initial=(!acceptance && order.initial_payment_id && !history.payments.some(p=>p.id===order.initial_payment_id));
         const amount=field(groupFields,"Amount received (KES)","amount",initial?order.initial_payment_kes:null,{type:"number",min:0.01,step:0.01,required:true,readOnly:Boolean(initial)});
-        field(groupFields,"Payment date and time (Nairobi)","paid_at",null,{type:"datetime-local",required:true});
+        const now=new Date();
+        const local=new Date(now.getTime()+3*3600000).toISOString().slice(0,16);
+        field(groupFields,"Payment date and time (Nairobi)","paid_at",local,{type:"datetime-local",required:true});
         field(groupFields,"Purpose","purpose",initial?"deposit":null,{choices:{deposit:"Deposit",instalment:"Lipa Mdogo instalment",partial:"Partial payment",final:"Final balance",transport:"Transport",full:"Full payment"},required:true});
         const projected=node("p");
         projected.className="showroom-wide";
@@ -1037,7 +1109,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       }
       for (const payment of history.payments) {
         const row=node("div");
-        row.append(node("p",[money(payment.amount_kes),payment.purpose,payment.payment_method,payment.verification_status==="pending"?"Awaiting confirmation":payment.verification_status==="verified"?"Payment received":payment.verification_status].filter(Boolean).join(" · ")));
+        row.append(node("p",[money(payment.amount_kes),nairobi(payment.paid_at,true),payment.recorded_by_name&&"Received by "+payment.recorded_by_name,payment.purpose,payment.payment_method,payment.verification_status==="pending"?"Awaiting confirmation":payment.verification_status==="verified"?"Payment received":payment.verification_status].filter(Boolean).join(" · ")));
         if ((history.can_verify??history.can_approve) && (history.can_approve||payment.own_payment) && payment.verification_status==="pending") {
           row.append(button("Confirm payment received",()=>{
             if(!acceptance && payment.id===order.initial_payment_id){
@@ -1051,7 +1123,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
               {operation:"verify",id:payment.id,reason,review_confirmed:true},"Payment confirmed. Receipt will be generated automatically.");
           }));
         }
-        if (history.can_issue && (role()!=="sales"||payment.own_payment) && payment.verification_status==="verified" && payment.receipt_status!=="issued") {
+        if (role()!=="sales" && history.can_issue && payment.verification_status==="verified" && payment.receipt_status!=="issued") {
           row.append(button("Issue Receipt",()=>save("phase2_issue",payment.id,{},result=>"Issued "+result.number)));
           if(history.can_send && order.customer_phone) {
             row.append(button("Issue Receipt & Send via WhatsApp",()=>{
@@ -1071,9 +1143,9 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
             }));
           }
         }
-        if (payment.receipt_status==="issued"&&(role()!=="sales"||payment.own_payment)) {
+        if (payment.receipt_status==="issued") {
           row.append(node("p",payment.receipt_number+" · WhatsApp "+(payment.delivery_state||"not sent")));
-          row.append(button("Download PDF",async()=>{
+          if(!salesRole())row.append(button("Download PDF",async()=>{
             try {
               const {url}=await call("phase2_download",payment.receipt_id);
               const link=node("a","Open receipt PDF");
@@ -1083,7 +1155,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
               row.append(link);
             } catch(error){say(errorText(error));}
           }));
-          if (history.can_send && (!payment.delivery_state || (history.can_resend && ["failed","delivered"].includes(payment.delivery_state)))) {
+          if (!salesRole() && history.can_send && (!payment.delivery_state || (history.can_resend && ["failed","delivered"].includes(payment.delivery_state)))) {
             const resend=payment.delivery_state==="delivered";
             row.append(button(resend?"Resend Receipt":payment.delivery_state==="failed"?"Retry Delivery":"Send via WhatsApp",()=>{
               const phone=order.customer_phone;
@@ -1111,15 +1183,16 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     catch(error){say(errorText(error));message.scrollIntoView({block:"nearest"});}
     finally{busy=false;editor.inert=false;byId("showroom-close").disabled=false;}
   }
-  byId("showroom-new").onclick=newOrder;
+  byId("showroom-new").onclick=()=>newOrder();
   if(new URLSearchParams(location.search).get("phase2-test")==="1"){
-    byId("showroom-new").after(button("Open TEST acceptance order",openFinanceAcceptance));
+    const testButton=button("Open TEST acceptance order",openFinanceAcceptance);testButton.classList.add("manager-only");byId("showroom-new").after(testButton);
   }
   byId("showroom-close").onclick=()=>dialog.close();
   dialog.oncancel=event=>{if(busy)event.preventDefault();};
   dialog.onclose=()=>{++openRequest;};
   for(const tab of document.querySelectorAll("[data-order-view]")){
     tab.onclick=()=>{
+      if(salesRole()&&tab.dataset.orderView!=="all")return;
       for(const other of document.querySelectorAll("[data-order-view]"))other.setAttribute("aria-pressed",String(other===tab));
       view=tab.dataset.orderView;page=0;refresh();
     };
@@ -1128,5 +1201,5 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
   sales.onchange=filter.onchange=()=>{page=0;refresh();};
   byId("showroom-prev").onclick=()=>{page--;refresh();};
   byId("showroom-next").onclick=()=>{page++;refresh();};
-  return {refresh};
+  return {refresh,newOrder};
 }

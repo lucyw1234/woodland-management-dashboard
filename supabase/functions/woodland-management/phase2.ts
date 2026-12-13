@@ -121,12 +121,12 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
   if (req.method==="GET" && action==="phase2_history") {
     const rows=await query(`
       select p.id,p.amount_kes,p.paid_at,p.purpose,p.payment_method,p.request_reference,p.verification_status,
-        p.recorded_by=$2 as own_payment, r.id as receipt_id,r.receipt_number,r.status as receipt_status,
+        p.recorded_by=$2 as own_payment, a.display_name as recorded_by_name, r.id as receipt_id,r.receipt_number,r.status as receipt_status,
         case when j.state='sending' and j.updated_at<now()-interval '2 minutes' then 'unknown' else j.state end as delivery_state
-      from woodland.order_payments p left join woodland.receipts r on r.payment_id=p.id and r.phase2_snapshot is not null
+      from woodland.order_payments p left join woodland.staff_accounts a on a.id=p.recorded_by left join woodland.receipts r on r.payment_id=p.id and r.phase2_snapshot is not null
       left join woodland.receipt_delivery_jobs j on j.receipt_id=r.id
       where p.order_id=$1 and p.recorded_by is not null order by p.paid_at,p.id`,[id,me.id]);
-    return reply({payments:rows,can_approve:me.role==="owner",can_verify:Boolean(acceptance) || await manualPaymentVerificationEnabled(base,query),can_issue:issuanceEnabled,can_resend:me.role==="owner",
+    return reply({payments:me.role==="sales"?rows.map(({request_reference,receipt_id,...safe})=>safe):rows,can_approve:me.role==="owner",can_verify:Boolean(acceptance) || await manualPaymentVerificationEnabled(base,query),can_issue:issuanceEnabled,can_resend:me.role==="owner",
       can_send:canSend});
   }
   if (req.method==="GET" && action==="phase2_download") {

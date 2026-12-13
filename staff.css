@@ -1012,3 +1012,30 @@ label {
   .showroom-order-cell .showroom-contact a { min-width:44px; min-height:44px; }
   .showroom-stage-select { min-height:44px; }
 }
+
+/* Restricted salesperson presentation. API permissions are enforced independently. */
+.sales-only { display:none; }
+.sales-profile .sales-only { display:block; }
+.sales-profile [hidden] { display:none !important; }
+.sales-profile .manager-only,
+.sales-profile #overview > :not(#sales-overview),
+.sales-profile #notifications,
+.sales-profile #nav-count,
+.sales-profile #addproduct,
+.sales-profile #ready-form,
+.sales-profile #showroom-legacy,
+.sales-profile #product-filter,
+.sales-profile label[for="product-filter"],
+.sales-profile [data-order-view]:not([data-order-view="all"]) { display:none !important; }
+.sales-profile #products > .grid,
+.sales-profile #ready_mades > .grid { grid-template-columns: 1fr; }
+.sales-profile #ready-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:14px; }
+.sales-profile #ready-list .item { margin:0; }
+.sales-overview-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px;margin-top:24px;}
+.sales-overview-grid button {min-height:115px;text-align:left;background:var(--surface);border:1px solid var(--border);padding:18px;display:flex;flex-direction:column;justify-content:center;}
+.sales-overview-grid strong {font-size:30px;color:var(--burgundy);}
+.sales-protected-image {position:relative; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none;}
+.sales-protected-image img {user-select:none; -webkit-user-drag:none; -webkit-touch-callout:none;}
+.sales-protected-image::after {content:attr(data-watermark);position:absolute;left:4px;right:4px;bottom:8px;color:white;background:rgba(0,0,0,.54);font-size:11px;padding:3px 6px;text-align:center;pointer-events:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.sales-stock-card .showroom-gallery {margin:12px 0;}
+#sales-profiles-admin {margin-top:24px;max-width:720px;}
