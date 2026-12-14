@@ -74,8 +74,11 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
         where ($1='' or strpos(lower(concat_ws(' ',o.external_order_id,${shortReference},c.full_name,${me.role==="sales"?"null":"c.phone"},o.showroom_product,p.name)),lower($1))>0)
           and ($2='' or o.sales_type=$2)
           and case $3
-            when 'fabric' then o.fabric_required and not o.fabric_bought and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
-            when 'frames' then o.sales_type='custom' and o.frame_work_status in ('pending','in_progress') and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
+            -- Preparation queues must not retain orders moved into a later lifecycle stage.
+            -- Keep actual purchase/frame completion flags intact; changing the order stage
+            -- is not evidence of a purchase or a completed frame.
+            when 'fabric' then o.fabric_required and not o.fabric_bought and o.sales_type is distinct from 'deferred' and ${displayStatus} in ('draft','received','pending')
+            when 'frames' then o.sales_type='custom' and o.frame_work_status in ('pending','in_progress') and ${displayStatus} in ('draft','received','pending')
             when 'production' then (o.sales_type='custom' or o.sales_type is null) and ${displayStatus}='production'
             when 'fabrication' then o.sales_type='custom' and ${displayStatus}='fabrication'
             when 'ready' then (o.operational_status='ready' or (o.operational_status is null and lower(o.status)='ready')) and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
