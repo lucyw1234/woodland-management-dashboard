@@ -139,6 +139,13 @@ function table(headers,rows,numeric=[]) {
   disposeTableNavigation=()=>observer.disconnect();
   return section;
 }
+function initialPaymentValidation({deferred,amountLocked,entered,outstanding,financeEnabled,agreedPrice}) {
+  if(deferred&&!amountLocked&&entered<=0) return "Enter the deposit or payment received for deferred production.";
+  if(entered>0&&(!financeEnabled||!agreedPrice||outstanding<0)) {
+    return !financeEnabled?"Payment recording is disabled.":"Enter an agreed price and a payment within the total payable.";
+  }
+  return "";
+}
 function nairobi(value, includeTime = false) {
   return value ? new Intl.DateTimeFormat("en-KE",{
     dateStyle:"medium", ...(includeTime ? {timeStyle:"short"} : {}), timeZone:"Africa/Nairobi"
@@ -680,7 +687,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     const specs=order.customer_specifications || {};
     byId("showroom-dialog-title").textContent=shortOrderReference(order.external_order_id) || types[type];
     editor.replaceChildren();
-    if(deferred) editor.append(node("p","Paid in full, production on hold. Do not start production or schedule delivery until Woodland agrees on the customer journey."));
+    if(deferred) editor.append(node("p","Production on hold. A deposit or full payment can be recorded now, and the balance can be paid later. Do not start production or schedule delivery until Woodland agrees on the customer journey."));
     if (order.id) editor.append(node("p",types[type]+" · "+status(order.status)+" · Created "+nairobi(order.created_at,true)));
     const form=node("form");
     editor.append(form);
@@ -782,11 +789,10 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     const confirmation=field(metadata,"I confirm Woodland has received the amount entered above","confirm_funds",false,{type:"checkbox",wide:true});
     const reference=field(metadata,"Transaction reference","initial_reference",null,
       {maxLength:120,pattern:"[A-Za-z0-9][A-Za-z0-9._\\x2F\\x2D]{2,119}",wide:true});
-    const arrangement=field(pricing,"Payment arrangement","payment_arrangement",order.payment_arrangement||"full",
+    const arrangement=field(pricing,"Payment arrangement","payment_arrangement",order.payment_arrangement||(deferred?"deposit":"full"),
       {choices:{deposit:"Deposit",full:"Full Payment",installments:"Installments (Lipa Mdogo Mdogo)"},required:true,disabled:locked});
     const period=field(pricing,"Agreed instalment period","instalment_period",order.instalment_period,{maxLength:120,disabled:locked});
     const next=field(pricing,"Next instalment date","next_instalment_date",order.next_instalment_date,{type:"date",disabled:locked});
-    if(deferred){arrangement.value="full";arrangement.disabled=true;}
     const updatePlan=()=>{for(const control of [period,next]) {control.parentElement.hidden=arrangement.value!=="installments";control.disabled=locked||arrangement.value!=="installments";}};
     arrangement.addEventListener("change",updatePlan);
     updatePlan();
@@ -818,8 +824,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         agreement.value==="shared"?Math.round(transportFee/2):0);
       const outstanding=due-cents(entered);
       amount.required=deferred&&!amountLocked;
-      amount.setCustomValidity(deferred&&!amountLocked&&(entered<=0||outstanding!==0)?"Deferred production requires full payment received.":entered>0&&(!financeEnabled()||!price.valueAsNumber||outstanding<0)?
-        (!financeEnabled()?"Payment recording is disabled.":"Enter an agreed price and a payment within the total payable."):"");
+      amount.setCustomValidity(initialPaymentValidation({deferred,amountLocked,entered,outstanding,financeEnabled:financeEnabled(),agreedPrice:price.valueAsNumber}));
       price.setCustomValidity(!locked&&amountLocked&&outstanding<0?"Total payable cannot be below payments already recorded.":"");
       balance.value=price.value===""?"":currency.format(outstanding/100);
     };
@@ -992,7 +997,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       for(const key of Object.keys(data)) data[key]=data[key].trim()||null;
       data.customer_updates_consent=permission.checked;
       data.confirm_funds=!amountLocked&&Number(data.initial_payment_kes||0)>0&&confirmation.checked;
-      if(deferred){data.operational_status="pending";data.payment_arrangement="full";data.fabric_required=false;data.fabric_bought=false;}
+      if(deferred){data.operational_status="pending";data.fabric_required=false;data.fabric_bought=false;}
       const specification={...specs};
       if(data.transport_agreement==="direct"){
         specification.direct_transport=true;
