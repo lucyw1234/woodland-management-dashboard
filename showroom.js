@@ -35,7 +35,8 @@ function table(headers,rows,numeric=[]) {
   wrapper.setAttribute("aria-label","Order results");
   const list = node("table");
   list.className = "showroom-table";
-  const headings = list.createTHead().insertRow();
+  const originalHead = list.createTHead();
+  const headings = originalHead.insertRow();
   for (const [index,label] of headers.entries()) {
     const cell = node("th",label);
     cell.scope = "col";
@@ -53,8 +54,23 @@ function table(headers,rows,numeric=[]) {
   }
   wrapper.append(list);
 
-  // A sticky, touch-friendly horizontal control sits outside the scrolling table.
-  // Both directions stay synchronized with native swiping, scrolling and keyboard input.
+  // The page scrolls vertically while the order table scrolls horizontally.
+  // An overflow ancestor prevents a normal sticky thead from following the page.
+  // Keep the real table semantic and mirror just its measured header outside that ancestor.
+  const sticky=node("div");
+  sticky.className="showroom-sticky-heading";
+  const headerViewport=node("div");
+  headerViewport.className="showroom-header-viewport";
+  headerViewport.hidden=true;
+  headerViewport.setAttribute("aria-hidden","true");
+  const headerTable=node("table");
+  headerTable.className="showroom-table showroom-header-table";
+  const headerColumns=node("colgroup");
+  for(const _ of headers) headerColumns.append(node("col"));
+  headerTable.append(headerColumns,originalHead.cloneNode(true));
+  headerViewport.append(headerTable);
+
+  // The horizontal control and column headings stay together and share the table's scroll position.
   const navigation=node("div");
   navigation.className="showroom-scroll-nav";
   navigation.hidden=true;
@@ -85,6 +101,7 @@ function table(headers,rows,numeric=[]) {
     navigation.hidden=max<=1;
     slider.max=String(max);
     slider.value=String(Math.round(position));
+    headerViewport.scrollLeft=position;
     slider.setAttribute("aria-valuetext",max?Math.round(position/max*100)+"% across table":"No horizontal scrolling needed");
     left.disabled=position<=1;
     right.disabled=position>=max-1;
@@ -96,10 +113,29 @@ function table(headers,rows,numeric=[]) {
   wrapper.addEventListener("scroll",sync,{passive:true});
   controls.append(left,slider,right);
   navigation.append(label,controls);
-  section.append(navigation,wrapper);
-  const observer=new ResizeObserver(sync);
+  sticky.append(navigation,headerViewport);
+  section.append(sticky,wrapper);
+  const syncLayout=()=>{
+    const tableWidth=list.getBoundingClientRect().width;
+    const headHeight=originalHead.getBoundingClientRect().height;
+    // Hidden tabs can report zero width. ResizeObserver measures again when they open.
+    if(tableWidth>0 && headHeight>0 && wrapper.clientWidth>0){
+      headerTable.style.width=tableWidth+"px";
+      headerViewport.style.width=wrapper.clientWidth+"px";
+      for(const [index,cell] of Array.from(headings.cells).entries()){
+        headerColumns.children[index].style.width=cell.getBoundingClientRect().width+"px";
+      }
+      // Overlay the original header in its normal position, without duplicating row space.
+      section.style.setProperty("--showroom-heading-height",headHeight+"px");
+      headerViewport.style.height=headHeight+"px";
+      headerViewport.hidden=false;
+    }
+    sync();
+  };
+  const observer=new ResizeObserver(syncLayout);
   observer.observe(wrapper);
   observer.observe(list);
+  observer.observe(originalHead);
   disposeTableNavigation=()=>observer.disconnect();
   return section;
 }

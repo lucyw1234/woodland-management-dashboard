@@ -885,9 +885,15 @@ label {
   color: var(--ink);
 }
 .showroom-table-shell { min-width:0; max-width:100%; }
-.showroom-scroll { overflow: auto; max-width:100%; }
-.showroom-scroll-nav {
+.showroom-scroll { overflow: auto; max-width:100%; margin-top:calc(-1 * var(--showroom-heading-height, 0px)); }
+.showroom-sticky-heading {
   position:sticky; top:0; z-index:3;
+  background:var(--surface);
+}
+.showroom-header-viewport { overflow:hidden; max-width:100%; pointer-events:none; }
+.showroom-header-viewport[hidden] { display:none; }
+.showroom-header-table { table-layout:fixed; margin:0; }
+.showroom-scroll-nav {
   display:flex; align-items:center; gap:.75rem;
   padding:.35rem .6rem; margin-bottom:.35rem;
   background:var(--surface); border:1px solid var(--border); border-radius:10px;
