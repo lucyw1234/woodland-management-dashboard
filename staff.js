@@ -194,6 +194,43 @@ function restrictSalesPhoto(holder) {
   holder.addEventListener("dragstart",event=>event.preventDefault());
   for(const img of holder.querySelectorAll("img"))img.draggable=false;
 }
+const woodlandStaffLogin="https://app.woodlandfurnitures.shop/staff.html";
+function salespersonInvitation(profile) {
+  return `Hi ${profile.display_name}, Winnie has approved your Woodland staff access.
+
+Open ${woodlandStaffLogin}
+Select Continue with Google and choose ${profile.email} (the exact approved email).
+
+If you do not have a Google account for that email, use Create staff login on the same page and follow the email verification instructions.
+
+You do not need an invitation code. Your salesperson profile links automatically after your first successful sign-in.`;
+}
+function invitationControls(profile) {
+  const controls=element("div",null,"sales-invitation-controls");
+  const copy=element("button","Copy invitation");
+  copy.type="button";
+  const email=element("a","Email invitation");
+  email.href="mailto:"+encodeURIComponent(profile.email)+"?subject="+encodeURIComponent("Your Woodland salesperson access")+"&body="+encodeURIComponent(salespersonInvitation(profile));
+  const feedback=element("p",null,"muted");
+  feedback.setAttribute("role","status");
+  copy.onclick=async()=>{
+    try {
+      await navigator.clipboard.writeText(salespersonInvitation(profile));
+      feedback.textContent="Invitation copied. Paste it into WhatsApp or email and send it to the salesperson.";
+    } catch {
+      const manual=element("textarea",null);
+      manual.readOnly=true;
+      manual.rows=8;
+      manual.value=salespersonInvitation(profile);
+      manual.setAttribute("aria-label","Invitation message to copy");
+      feedback.replaceChildren(element("p","Select and copy this invitation:"),manual);
+      manual.focus();
+      manual.select();
+    }
+  };
+  controls.append(copy,email,feedback);
+  return controls;
+}
 async function loadSalesProfiles(){
   if(staffRole!=="owner")return;
   const target=$("sales-profile-list");
@@ -204,7 +241,7 @@ async function loadSalesProfiles(){
     if(!profiles.length)target.append(element("p","No salesperson profiles yet.","muted"));
     for(const profile of profiles){
       const card=element("article",null,"item");
-      card.append(element("strong",profile.display_name),element("p",profile.email),pill(profile.active?"Active":"Disabled"),element("p",profile.linked?"Account linked":"Awaiting sign-in","muted"));
+      card.append(element("strong",profile.display_name),element("p",profile.email),pill(profile.active?"Active":"Disabled"),element("p",profile.linked?"Account linked":"Awaiting first sign-in (no automatic email sent)","muted"));
       const toggle=element("button",profile.active?"Disable access":"Restore access");
       toggle.type="button";
       toggle.onclick=async()=>{if(!confirm((profile.active?"Disable":"Restore")+" dashboard access for "+profile.display_name+"?"))return;
@@ -212,7 +249,9 @@ async function loadSalesProfiles(){
         try{await api("sales_profiles",{operation:"set_active",id:profile.id,active:!profile.active});await loadSalesProfiles();}
         catch(error){showError(error);toggle.disabled=false;}
       };
-      card.append(toggle);target.append(card);
+      card.append(toggle);
+      if(profile.active&&!profile.linked)card.append(invitationControls(profile));
+      target.append(card);
     }
   }catch(error){target.replaceChildren(element("p",error.message,"alert"));}
 }
@@ -223,7 +262,7 @@ $("sales-profile-form").onsubmit=async event=>{
   submit.disabled=true;
   try{
     await api("sales_profiles",{operation:"create",display_name:$("sales-profile-name").value,email:$("sales-profile-email").value});
-    event.target.reset();$("status").textContent="Salesperson authorised. They can now sign in with their approved email.";await loadSalesProfiles();
+    event.target.reset();$("status").textContent="Salesperson authorised. Use Copy invitation or Email invitation below to send the sign-in instructions. No automatic email was sent.";await loadSalesProfiles();
   }catch(error){showError(error);}
   finally{submit.disabled=false;}
 };
@@ -288,7 +327,9 @@ async function refresh() {
     ]);
   } catch (error) {
     if ($("app").classList.contains("hide"))
-      $("authmsg").textContent = error.message;
+      $("authmsg").textContent = error.message==="Account not authorised for Woodland staff access"
+        ? "This email is not approved for Woodland staff access. Choose Continue with Google again and select the exact email Winnie approved."
+        : error.message;
     else showError(error);
   }
 }

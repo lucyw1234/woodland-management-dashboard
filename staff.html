@@ -49,7 +49,7 @@
         <button id="signin-google" type="button">Continue with Google</button>
         <button type="button" class="pwa-install-button" hidden>Install Woodland app</button>
         <p class="muted">
-          Use your approved staff email and create your own password (at least
+          New staff: choose Continue with Google using your exact approved email. Or use Create staff login and your own password (at least
           12 characters). You may be asked to verify your email before signing
           in.
         </p>
@@ -826,7 +826,7 @@
               <p id="staff-role"></p>
               <section id="sales-profiles-admin" hidden>
                 <h3>Salesperson profiles</h3>
-                <p class="muted">Authorise a staff email. The salesperson can then use the Woodland sign-in page with that email. No shared passwords.</p>
+                <p class="muted">Authorise a staff email, then share the invitation from their profile. Woodland does not send an email automatically. The salesperson must sign in using the exact approved email. No shared passwords.</p>
                 <form id="sales-profile-form">
                   <label for="sales-profile-name">Full name</label>
                   <input id="sales-profile-name" required maxlength="100" />
@@ -852,6 +852,6 @@
       </form>
     </dialog>
     <script defer src="/woodland-install.js?v=20261212-pwa"></script>
-    <script type="module" src="staff.js?v=20261214-deferred-deposit"></script>
+    <script type="module" src="staff.js?v=20261214-sales-invitations"></script>
   </body>
 </html>
