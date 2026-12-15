@@ -421,6 +421,21 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     if(legacy>0) detail(status,"Saved amount not recorded: KES "+format(legacy));
     return [format(order.total_payable_kes),amountCell,balanceCell,status];
   }
+  function deliveryBlockReason(row) {
+    if(!row.terms_confirmed || row.total_payable_kes==null || Number(row.total_payable_kes)<=0)
+      return "Confirm the agreed price and transport terms before delivery.";
+    if(Number(row.balance_kes??(Number(row.total_payable_kes)-Number(row.verified_payments_kes||0)))>0)
+      return "Clear the full confirmed payment balance before delivery.";
+    return "";
+  }
+  function paymentAction(row) {
+    if(!financeEnabled()||!row.sales_type||String(row.status).toLowerCase()==="cancelled")return "";
+    const amounts=paymentAmounts(row);
+    if(amounts.balance>0)return button("Record Payment",()=>openOrder(row.id,true));
+    if(amounts.pending>0)return button("Review Payment",()=>openOrder(row.id,true));
+    if(amounts.balance==null)return button("Review Payment",()=>openOrder(row.id,true));
+    return "";
+  }
   function quickStatus(row) {
     const current=row.display_status||row.status;
     if(row.sales_type==="deferred")return "On hold";
@@ -433,9 +448,11 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     const entries=Object.entries(lifecycleLabels);
     if(row.sales_type==="custom") entries.splice(entries.findIndex(([key])=>key==="fabrication"),0,["frames_ready","Frames ready"]);
     if(!entries.some(([key])=>key===current)) select.add(new Option(label||"Select status",current));
+    const deliveryBlock=deliveryBlockReason(row);
+    if(current==="ready"&&deliveryBlock)select.title=deliveryBlock;
     for(const [key,name] of entries) {
-      const option=new Option(name,key);
-      option.disabled=key===current || (key==="delivered"&&current!=="ready") ||
+      const option=new Option(key==="delivered"&&current==="ready"&&deliveryBlock?name+" (clear payment first)":name,key);
+      option.disabled=key===current || (key==="delivered"&&(current!=="ready"||Boolean(deliveryBlock))) ||
         (row.sales_type!=="custom"&&["production","fabrication"].includes(key)) ||
         (key==="frames_ready"&&(["ready","delivered","cancelled"].includes(current)||["completed","not_required"].includes(row.frame_work_status)));
       select.add(option);
@@ -444,6 +461,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     select.onchange=async()=>{
       const stage=select.value;
       if(stage===current)return;
+      if(stage==="delivered"&&deliveryBlock){select.value=current;return;}
       if(stage==="delivered"&&!window.confirm("Confirm this order has actually been delivered or collected by the customer.")){
         select.value=current;return;
       }
@@ -538,7 +556,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         rows.map(r=>{
           const stage=quickStatus(r);
           return [orderCell(r),r.customer_name,r.product_name,...paymentColumns(r),stage,[r.handover_method==="collection"?"Showroom collection":r.handover_method==="delivery"?"Delivery":null,r.direct_transport==="true"?"Customer pays carrier directly":transport[r.transport_agreement]].filter(Boolean).join(" · "),
-            nairobi(r.delivery_date,Boolean(r.scheduled_delivery_time)),r.served_by_name,financeEnabled()&&r.sales_type&&r.terms_confirmed&&r.status?.toLowerCase()!=="cancelled"&&paymentAmounts(r).balance>0?button("Record Payment",()=>openOrder(r.id,true)):""];
+            nairobi(r.delivery_date,Boolean(r.scheduled_delivery_time)),r.served_by_name,paymentAction(r)];
         }),[3,4,5]));
       byId("showroom-pagination").hidden=!page&&!data.more;
       byId("showroom-page").textContent="Page "+(page+1);
@@ -580,7 +598,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       else render(detail.order.sales_type,staff,detail);
       if(focusPayment && financeEnabled()) {
         // Finance history loads asynchronously; wait for the rendered payment form.
-        const focus=()=>{const target=editor.querySelector("[data-record-payment]");if(target){target.click();target.scrollIntoView({block:"center"});return true;}return false;};
+        const focus=()=>{const target=editor.querySelector("[data-record-payment]");if(target){if(target.tagName==="BUTTON")target.click();target.scrollIntoView({block:"center"});return true;}return false;};
         if(!focus()){
           const observer=new MutationObserver(()=>{if(focus()||serial!==openRequest)observer.disconnect();});
           observer.observe(editor,{childList:true,subtree:true});
@@ -1088,11 +1106,11 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     }
     editor.append(section);
     const call=(action,id,data)=>api((acceptance?action.replace("phase2_","phase2_qa_"):action)+"&"+new URLSearchParams({id}),data);
-    const reopen=()=>acceptance?openFinanceAcceptance():openOrder(order.id);
+    const reopen=(focus=false)=>acceptance?openFinanceAcceptance():openOrder(order.id,focus);
     const save=(action,id,data,message)=>run(async()=>{
       const result=await call(action,id,data);
       const confirmation=typeof message==="function"?message(result):message;
-      await reopen();
+      await reopen(action==="phase2_finalize_terms"||(action==="phase2_payment"&&data.operation==="verify"));
       if(!acceptance) await refresh();
       say(confirmation);
     });
@@ -1106,7 +1124,14 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
             return save("phase2_finalize_terms",order.id,{version:order.version},"Agreed terms finalized.");
         }));
       }
-      if (order.confirmed_at && !["draft","cancelled"].includes(order.status.toLowerCase())) {
+      if (!order.confirmed_at && order.status==="draft") {
+        const guide=node("p",history.payments.some(p=>p.id===order.initial_payment_id&&p.verification_status==="pending")
+          ? "Confirm the saved initial payment below before recording another payment. If another staff member recorded it, Winnie must confirm it."
+          : history.can_approve?"Finalize the saved order terms above before recording a payment.":"Ask Winnie to finalize this older order's agreed price and transport terms before recording another payment.");
+        guide.dataset.recordPayment="true";
+        section.append(guide);
+      }
+      if (order.confirmed_at && !["draft","cancelled"].includes(order.status.toLowerCase()) && (acceptance||paymentAmounts(order).balance>0)) {
         const form=node("form");
         form.hidden=true;
         const record=button("Record Payment",()=>{form.hidden=!form.hidden;});

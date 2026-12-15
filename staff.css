@@ -1045,3 +1045,7 @@ label {
 .sales-protected-image::after {content:attr(data-watermark);position:absolute;left:4px;right:4px;bottom:8px;color:white;background:rgba(0,0,0,.54);font-size:11px;padding:3px 6px;text-align:center;pointer-events:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
 .sales-stock-card .showroom-gallery {margin:12px 0;}
 #sales-profiles-admin {margin-top:24px;max-width:720px;}
+
+/* Catalogue management controls must remain hidden in a salesperson session. */
+.sales-profile #products input[type="file"],
+.sales-profile #ready_mades input[type="file"] {display:none !important;}

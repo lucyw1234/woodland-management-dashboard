@@ -25,7 +25,7 @@ const ctx=vm.createContext({
   openOrder:()=>{},showLegacyOrders:()=>{},byId:()=>{},
 });
 vm.runInContext(source.slice(0,source.indexOf('export async function preparePhoto')),ctx);
-vm.runInContext(source.slice(source.indexOf('  function quickStatus(row)'),source.indexOf('  async function refresh()')),ctx);
+vm.runInContext(source.slice(source.indexOf('  function deliveryBlockReason(row)'),source.indexOf('  async function refresh()')),ctx);
 vm.runInContext(source.slice(source.indexOf('  function orderCell(row)'),source.indexOf('  async function openOrder(id,')),ctx);
 const base={id:'synthetic-order',external_order_id:'WDL-2026-000001',version:'v1',sales_type:'custom',display_status:'pending',frame_work_status:'pending',customer_phone:'+254700000001'};
 const status=row=>{ctx.row=row;return vm.runInContext('quickStatus(row)',ctx)};
@@ -44,7 +44,10 @@ const status=row=>{ctx.row=row;return vm.runInContext('quickStatus(row)',ctx)};
  control=status({...base,display_status:'fabrication',frame_work_status:'completed'});
  assert.equal(control.options.find(o=>o.value==='frames_ready').disabled,true);
  assert.equal(control.options.find(o=>o.value==='delivered').disabled,true);
- control=status({...base,display_status:'ready',frame_work_status:'completed'});
+ control=status({...base,display_status:'ready',frame_work_status:'completed',terms_confirmed:true,total_payable_kes:25000,balance_kes:5000});
+ assert.equal(control.options.find(o=>o.value==='delivered').disabled,true);
+ control.value='delivered';const unpaid=calls.length;await control.onchange();assert.equal(calls.length,unpaid);
+ control=status({...base,display_status:'ready',frame_work_status:'completed',terms_confirmed:true,total_payable_kes:25000,balance_kes:0});
  assert.equal(control.options.find(o=>o.value==='delivered').disabled,false);
  allow=false;control.value='delivered';const before=calls.length;await control.onchange();assert.equal(calls.length,before);assert.equal(control.value,'ready');
  allow=true;control.value='delivered';await control.onchange();assert.equal(calls.at(-1).data.delivery_confirmed,true);

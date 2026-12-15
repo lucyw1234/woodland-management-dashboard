@@ -1,4 +1,4 @@
-import { bindShowroom, preparePhoto } from "./showroom.js?v=20261214-deferred-deposit";
+import { bindShowroom, preparePhoto } from "./showroom.js?v=20261215-payment-delivery";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 const config = {
     url: "https://xwhxvzlsawfktnezogng.supabase.co",
@@ -86,6 +86,7 @@ async function api(action, data) {
   return j;
 }
 async function uploadPhoto(productId, file) {
+  if(staffRole==="sales")throw Error("Catalogue photos can only be managed by authorized managers.");
   const form = new FormData();
   form.append("product_id", productId);
   form.append("photo", file);
@@ -168,6 +169,12 @@ function applySalesProfile(data){
   const sales=staffRole==="sales";
   document.body.classList.toggle("sales-profile",sales);
   salesDisplayName=sales?data.display_name||"Woodland staff":"";
+  // Keep catalogue management controls unavailable even if a stylesheet is stale.
+  for(const id of ["addproduct","ready-form"]){
+    const form=$(id);
+    form.hidden=sales;
+    form.inert=sales;
+  }
   for(const b of document.querySelectorAll("nav button[data-tab]")){
     b.hidden=sales&&!salesTabs.has(b.dataset.tab);
     if(b.dataset.tab==="products")b.querySelector("span").textContent=sales?"Design Catalogue":"Products";
@@ -1708,6 +1715,7 @@ let readyCreateRequest=crypto.randomUUID();
 let savedStock=null;
 $("ready-form").onsubmit = async (e) => {
   e.preventDefault();
+  if(staffRole==="sales")return;
   const submit = e.currentTarget.querySelector("[type=submit]");
   if (submit.disabled) return;
   submit.disabled = true;
@@ -1976,6 +1984,7 @@ $("resume-ai").onclick = async () => {
 };
 $("addproduct").onsubmit = async (event) => {
   event.preventDefault();
+  if(staffRole==="sales")return;
   const form = event.currentTarget;
   const submit = form.querySelector("[type=submit]");
   if (productSaving) return;
