@@ -710,6 +710,62 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     const form=node("form");
     editor.append(form);
 
+    // The order may be locked for commercial terms, but corrections have their own narrow save actions.
+    if(order.id && enabled && ["owner","manager"].includes(role())){
+      if(order.customer_id && order.customer_name){
+        const renameForm=node("form");
+        const fields=group(renameForm,"Correct customer name");
+        const corrected=field(fields,"Customer name","customer_name",order.customer_name,{required:true,minLength:2,maxLength:160,wide:true});
+        const nameNote=node("p","This corrects the saved customer name on all their orders. Their phone number and previously issued receipts do not change.");
+        nameNote.className="showroom-wide";
+        fields.append(nameNote);
+        const saveName=node("button","Save customer name");saveName.type="submit";renameForm.append(saveName);
+        form.before(renameForm);
+        renameForm.onsubmit=event=>{
+          event.preventDefault();
+          if(corrected.value.trim()===order.customer_name){say("No name changes to save.");return;}
+          return run(async()=>{
+            await api("showroom_save",{id:order.id,version:order.version,operation:"correct_customer_name",customer_name:corrected.value.trim(),previous_name:order.customer_name});
+            await openOrder(order.id);await refresh();say("Customer name corrected.");
+          });
+        };
+      }
+      if(locked && !deferred && !["cancelled","delivered"].includes(String(order.status).toLowerCase()) && order.operational_status!=="delivered"){
+        const fabricForm=node("form");
+        const fields=group(fabricForm,"Edit fabric details");
+        const required=field(fields,"Fabric required","fabric_required",order.fabric_required,{type:"checkbox",wide:true,disabled:Boolean(order.fabric_bought)});
+        const colour=field(fields,"Colour","colour",specs.colour,{maxLength:120});
+        const code=field(fields,"Fabric code","fabric_code",order.fabric_code,{maxLength:120});
+        const source=field(fields,"Supplier or source","fabric_source",order.fabric_source,{maxLength:180});
+        const images=field(fields,"Add fabric photos (optional)","fabric_photos",null,{type:"file",accept:"image/*",multiple:true,wide:true});
+        const toggle=()=>{for(const input of [code,source,images]){input.disabled=!required.checked;input.parentElement.hidden=!required.checked;}};
+        required.onchange=toggle;toggle();
+        const note=node("p",order.fabric_bought?"Fabric is already marked as bought.":"Enable Fabric required when the customer selects their fabric. This does not change the payment or order status.");
+        note.className="showroom-wide";fields.append(note);
+        const saveFabric=node("button","Save fabric details");saveFabric.type="submit";fabricForm.append(saveFabric);
+        form.before(fabricForm);
+        let fabricVersion=order.version;
+        const uploadedFabric=new Map();
+        fabricForm.onsubmit=event=>{
+          event.preventDefault();
+          return run(async()=>{
+            const selected=required.checked?Array.from(images.files):[];
+            const prepared=await Promise.all(selected.map(preparePhoto));
+            const saved=await api("showroom_save",{id:order.id,version:fabricVersion,operation:"fabric_details",fabric_required:required.checked,colour:colour.value,fabric_code:code.value,fabric_source:source.value});
+            fabricVersion=saved.version;
+            for(const file of prepared){
+              const digest=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
+              const key=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");
+              if(!uploadedFabric.has(key))uploadedFabric.set(key,crypto.randomUUID());
+              const data=new FormData();data.append("attachment",uploadedFabric.get(key));data.append("kind","fabric");data.append("photo",file);
+              try{await api("showroom_upload&"+new URLSearchParams({id:order.id}),data);}
+              catch(error){throw Error("Fabric details saved. "+file.name+" could not upload. Save again to retry. "+errorText(error));}
+            }
+            await openOrder(order.id);await refresh();say("Fabric details saved.");
+          });
+        };
+      }
+    }
     const customer=group(form,"Customer");
     const existing=lookup(customer,"Saved customer","customer_id",order.customer_id ?
       {id:order.customer_id,phone:order.customer_phone,label:[order.customer_name,order.customer_phone].filter(Boolean).join(" · ")}:null,
