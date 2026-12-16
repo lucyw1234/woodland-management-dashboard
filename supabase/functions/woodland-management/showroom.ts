@@ -190,6 +190,53 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
     try { payload=JSON.parse(raw); } catch { return reply({error:"Invalid order data"},400); }
     if (!payload || !idPattern.test(payload.id)) return reply({error:"Invalid order ID"},400);
     try {
+      // Corrections to saved orders never call the payment or lifecycle RPC.
+      if (payload.operation==="correct_customer_name" || payload.operation==="fabric_details") {
+        if (!["owner","manager"].includes(me.role)) return reply({error:"Owner or manager access required"},403);
+        if (typeof payload.version!=="string") return reply({error:"Reopen the order before editing"},400);
+        if (payload.operation==="correct_customer_name") {
+          const name=typeof payload.customer_name==="string"?payload.customer_name.trim():"";
+          const previous=typeof payload.previous_name==="string"?payload.previous_name:"";
+          if(name.length<2 || name.length>160 || !previous || previous.length>180)
+            return reply({error:"Enter a customer name between 2 and 160 characters"},400);
+          const [row]=await query(`with changed as (
+            update woodland.customers c set full_name=$3,updated_at=clock_timestamp()
+            from woodland.orders o where o.id=$1::uuid and o.updated_at::text=$2
+              and o.customer_id=c.id and c.full_name=$4
+              and exists(select 1 from woodland.staff_accounts where id=$5::uuid and active and role in ('owner','manager'))
+            returning c.id,c.full_name
+          ), audited as (
+            insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id,details)
+            select 'customer',id,'customer_name_corrected',$5::uuid,jsonb_build_object('order_id',$1::uuid,'previous_name',$4::text,'name',full_name)
+            from changed returning entity_id
+          ) select changed.* from changed join audited on changed.id=audited.entity_id`,[payload.id,payload.version,name,previous,me.id]);
+          return row?reply(row):reply({error:"Customer or order changed. Reopen the order and try again."},409);
+        }
+        const trim=(value: unknown,max: number)=>typeof value==="string"&&value.trim().length<=max?value.trim():null;
+        const colour=trim(payload.colour,120),code=trim(payload.fabric_code,120),source=trim(payload.fabric_source,180);
+        if(typeof payload.fabric_required!=="boolean" || colour===null || code===null || source===null)
+          return reply({error:"Check the fabric details and field lengths"},400);
+        const [row]=await query(`with changed as (
+          update woodland.orders o set
+            fabric_required=$3::boolean,
+            fabric_code=case when $3::boolean then nullif($4::text,'') else null end,
+            fabric_source=case when $3::boolean then nullif($5::text,'') else null end,
+            customer_specifications=case when $6::text='' then coalesce(o.customer_specifications,'{}'::jsonb)-'colour'
+              else jsonb_set(coalesce(o.customer_specifications,'{}'::jsonb),'{colour}',to_jsonb($6::text),true) end,
+            updated_at=clock_timestamp()
+          where o.id=$1::uuid and o.updated_at::text=$2 and o.sales_type is not null and o.sales_type<>'deferred'
+            and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
+            and ($3::boolean or not coalesce(o.fabric_bought,false))
+            and exists(select 1 from woodland.staff_accounts where id=$7::uuid and active and role in ('owner','manager'))
+          returning o.id,o.updated_at::text as version,o.fabric_required,o.fabric_code,o.fabric_source
+        ), audited as (
+          insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id,details)
+          select 'order',id,'showroom_fabric_details',$7::uuid,jsonb_build_object('fabric_required',fabric_required,'fabric_code',fabric_code,'fabric_source',fabric_source,'colour',$6::text)
+          from changed returning entity_id
+        ) select changed.* from changed join audited on changed.id=audited.entity_id`,
+          [payload.id,payload.version,payload.fabric_required,code,source,colour,me.id]);
+        return row?reply(row):reply({error:"Order changed, is closed or fabric is already purchased. Reopen and try again."},409);
+      }
       if(me.role==="sales"){
         if(payload.operation==="sales_edit"){
           const specs=salesEdit(payload);
@@ -257,8 +304,11 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
       const [item]=await query("select id from woodland.ready_mades where id=$1",[id]);
       if(!item) return reply({error:"Stock item not found"},404);
     } else {
-      const [order] = await query("select o.sales_type,o.status,o.fabric_required,exists(select 1 from woodland.operations_change_audit a where a.entity_type='order' and a.entity_id=o.id and a.operation in ('showroom_create','showroom_edit') and a.staff_id=$2 and a.created_at>now()-interval '30 minutes') as just_saved from woodland.orders o where o.id=$1",[id,me.id]);
-      if (!order?.sales_type || (order.status!=="draft"&&!order.just_saved) ||
+      const [order] = await query("select o.sales_type,o.status,o.operational_status,o.fabric_required,exists(select 1 from woodland.operations_change_audit a where a.entity_type='order' and a.entity_id=o.id and a.operation in ('showroom_create','showroom_edit') and a.staff_id=$2 and a.created_at>now()-interval '30 minutes') as just_saved from woodland.orders o where o.id=$1",[id,me.id]);
+      const mayAddFabric=kind==="fabric" && ["owner","manager"].includes(me.role) &&
+        order?.sales_type!=="deferred" && !["cancelled","delivered"].includes(String(order?.status).toLowerCase()) &&
+        order?.operational_status!=="delivered" && order?.fabric_required===true;
+      if (!order?.sales_type || (order.status!=="draft"&&!order.just_saved&&!mayAddFabric) ||
           (kind==="repair" && order.sales_type!=="repair") || (kind==="fabric" && !order.fabric_required)) {
         return reply({error:"This order does not accept that photo"},409);
       }
