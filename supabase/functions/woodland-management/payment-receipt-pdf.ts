@@ -54,12 +54,12 @@ export async function renderPaymentReceipt(snapshot: ReceiptSnapshot, logoPng: U
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const logo = await doc.embedPng(logoPng);
   const page = doc.addPage([595.28, 841.89]);
-  const burgundy = rgb(.30, .08, .15);
-  const cream = rgb(.98, .95, .91);
-  const ink = rgb(.19, .16, .17);
+  const forestGreen = rgb(.14, .32, .24);
+  const cream = rgb(.93, .96, .92);
+  const ink = rgb(.14, .20, .16);
   const white = rgb(1, 1, 1);
-  const muted = rgb(.38, .32, .34);
-  const rule = rgb(.89, .85, .84);
+  const muted = rgb(.35, .42, .37);
+  const rule = rgb(.85, .90, .85);
   const left = 44, right = 551, width = right - left;
   const clean = (text: string) => text.normalize("NFC").replace(/\s+/g, " ").trim().replace(/[^\u0020-\u007e\u00a0-\u00ff]/gu, "?");
   const box = (x: number, y: number, w: number, h: number, color: typeof ink) =>
@@ -79,7 +79,7 @@ export async function renderPaymentReceipt(snapshot: ReceiptSnapshot, logoPng: U
     text(value, x, y - 17, 12, regular, ink, max);
   };
 
-  box(0, 707, 595.28, 135, burgundy);
+  box(0, 707, 595.28, 135, forestGreen);
   box(left, 735, 98, 76, white);
   const scale = Math.min(90 / logo.width, 68 / logo.height);
   const mark = logo.scale(scale);
@@ -87,8 +87,8 @@ export async function renderPaymentReceipt(snapshot: ReceiptSnapshot, logoPng: U
   text("Woodland Furnitures & Interiors", 158, 789, 19, bold, white);
   text("87 Junction along Waiyaki Highway", 158, 766, 11, regular, white);
   text("0721 897 920  |  0707 013 834", 158, 748, 11, regular, white);
-  if (sample) text("DESIGN SAMPLE - FICTIONAL DETAILS", left, 688, 9, bold, burgundy);
-  text("PAYMENT RECEIPT", left, 655, 27, bold, burgundy);
+  if (sample) text("DESIGN SAMPLE - FICTIONAL DETAILS", left, 688, 9, bold, forestGreen);
+  text("PAYMENT RECEIPT", left, 655, 27, bold, forestGreen);
   text(snapshot.receiptNumber, left, 631, 12, bold);
   aligned(issued, 631, 10, regular, muted);
   line(615);
@@ -97,13 +97,13 @@ export async function renderPaymentReceipt(snapshot: ReceiptSnapshot, logoPng: U
   field("ORDER REFERENCE", snapshot.orderNumber, left, 543, 245);
   field("FURNITURE", snapshot.furniture, 310, 543, 240);
   box(left, 434, width, 62, cream);
-  text("AMOUNT RECEIVED", left + 13, 475, 10, bold, burgundy);
-  aligned(currency(received), 462, 24, bold, burgundy);
+  text("AMOUNT RECEIVED", left + 13, 475, 10, bold, forestGreen);
+  aligned(currency(received), 462, 24, bold, forestGreen);
   text(inWords, left + 13, 447, 10, regular, ink, width - 26);
 
   const rows: [string, number][] = [
     ["Furniture subtotal", subtotal],
-    ["Approved discount", -discount],
+    ...(discount > 0 ? [["Discount", -discount] as [string, number]] : []),
     ["Agreed customer transport charge", transport],
     ["Total order amount", total],
     ["Previous payments", previousPayments],
@@ -116,9 +116,9 @@ export async function renderPaymentReceipt(snapshot: ReceiptSnapshot, logoPng: U
     text(label, left + 13, y, 11, font);
     aligned((amount < 0 ? "-" : "") + currency(Math.abs(amount)), y, 11, font);
     line(y - 8);
-    y -= 21;
+    y -= discount > 0 ? 21 : 25;
   }
-  box(left, 221, width, 35, burgundy);
+  box(left, 221, width, 35, forestGreen);
   text("OUTSTANDING BALANCE", left + 13, 233, 11, bold, white);
   aligned(currency(total - paid), 232, 15, bold, white);
   field("PAYMENT METHOD", ({cash:"Cash",mpesa:"M-Pesa",bank_transfer:"Bank"}[snapshot.method]||snapshot.method), left, 196, 245);
@@ -128,6 +128,6 @@ export async function renderPaymentReceipt(snapshot: ReceiptSnapshot, logoPng: U
   if (snapshot.taxInvoice) text("Tax invoice reference: " + snapshot.taxInvoice, left, 109, 10);
   line(94);
   text("System-generated payment receipt. This is not a tax invoice.", left, 75, 10, regular, muted);
-  text("Thank you for choosing Woodland.", left, 53, 11, bold, burgundy);
+  text("Thank you for choosing Woodland.", left, 53, 11, bold, forestGreen);
   return await doc.save();
 }

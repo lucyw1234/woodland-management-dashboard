@@ -1,3 +1,4 @@
+import { salesOrder, salesCreate, salesEdit, scrubContact } from "./sales-access.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 
 const photoBucket = "woodland-order-photos";
@@ -68,12 +69,16 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
 
   if (req.method === "GET") {
     if (action === "showroom_orders") {
+      if(me.role==="sales" && arg("view")!=="" && arg("view")!=="all")return reply({error:"Production queues require manager access"},403);
       const rows = await query(orderList + `
-        where ($1='' or strpos(lower(concat_ws(' ',o.external_order_id,${shortReference},c.full_name,c.phone,o.showroom_product,p.name)),lower($1))>0)
+        where ($1='' or strpos(lower(concat_ws(' ',o.external_order_id,${shortReference},c.full_name,${me.role==="sales"?"null":"c.phone"},o.showroom_product,p.name)),lower($1))>0)
           and ($2='' or o.sales_type=$2)
           and case $3
-            when 'fabric' then o.fabric_required and not o.fabric_bought and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
-            when 'frames' then o.sales_type='custom' and o.frame_work_status in ('pending','in_progress') and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
+            -- Preparation queues must not retain orders moved into a later lifecycle stage.
+            -- Keep actual purchase/frame completion flags intact; changing the order stage
+            -- is not evidence of a purchase or a completed frame.
+            when 'fabric' then o.fabric_required and not o.fabric_bought and o.sales_type is distinct from 'deferred' and ${displayStatus} in ('draft','received','pending')
+            when 'frames' then o.sales_type='custom' and o.frame_work_status in ('pending','in_progress') and ${displayStatus} in ('draft','received','pending')
             when 'production' then (o.sales_type='custom' or o.sales_type is null) and ${displayStatus}='production'
             when 'fabrication' then o.sales_type='custom' and ${displayStatus}='fabrication'
             when 'ready' then (o.operational_status='ready' or (o.operational_status is null and lower(o.status)='ready')) and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
@@ -84,9 +89,14 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
         order by o.created_at desc,o.id limit 26 offset $5`,
         [needle,arg("type"),arg("view"),arg("status"),page*25]);
       const [{ total }] = await query("select count(*)::int total from woodland.orders");
-      return reply({ orders: rows.slice(0,25), more: rows.length > 25,total });
+      return reply({ orders: me.role==="sales"?rows.slice(0,25).map(salesOrder):rows.slice(0,25), more: rows.length > 25,total });
     }
     if (action === "showroom_customers") {
+      if(me.role==="sales"){
+        if(needle.length<2)return reply({customers:[]});
+        const rows=await query("select c.id,c.full_name from woodland.customers c where strpos(lower(c.full_name),lower($1))>0 and exists(select 1 from woodland.orders o where o.customer_id=c.id) order by c.full_name,c.id limit 25",[needle]);
+        return reply({customers:rows.map(r=>({id:r.id,full_name:scrubContact(r.full_name)}))});
+      }
       return reply({ customers: await query(`
         select id,full_name,phone from woodland.customers
         where strpos(lower(concat_ws(' ',full_name,phone)),lower($1))>0
@@ -95,6 +105,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
         order by full_name,id limit 25`,[needle]) });
     }
     if (action === "showroom_stock") {
+      if(me.role==="sales")return reply({items:await query("select id,item_code,name,status,selling_price_kes from woodland.ready_mades where status='Available' and source is distinct from 'dashboard_pilot_test' and strpos(lower(concat_ws(' ',item_code,name)),lower($1))>0 order by name,id limit 25",[needle])});
       return reply({ items: await query(`
         select id,item_code,name,status from woodland.ready_mades
         where status in ('Available','Reserved') and source is distinct from 'dashboard_pilot_test'
@@ -102,12 +113,17 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
         order by name,id limit 25`,[needle]) });
     }
     if (action === "showroom_staff") {
+      if(me.role==="sales")return reply({me:me.id,staff:[],showroom_staff:[]});
       const showroom_staff = await query("select code as id,display_name,staff_account_id=$1 as current from woodland.showroom_staff order by position",[me.id]);
       const staff = await query("select id,display_name from woodland.staff_accounts where active order by display_name,id");
       return reply({ me:me.id, staff, showroom_me:showroom_staff.find(person=>person.current)?.id, showroom_staff });
     }
     if (!idPattern.test(id)) return reply({error:"Select a valid record"},400);
     if (action === "showroom_stock_media") {
+      if(me.role==="sales"){
+        const [available]=await query("select 1 from woodland.ready_mades where id=$1 and status in ('Available','Reserved') and source is distinct from 'dashboard_pilot_test'",[id]);
+        if(!available)return reply({error:"Stock item unavailable"},404);
+      }
       const rows=await query("select id,object_path from woodland.ready_made_photos where ready_made_id=$1 order by created_at,id",[id]);
       if(!rows.length) return reply({photos:[]});
       const {data,error}=await storage("woodland-product-photos").createSignedUrls(rows.map(row=>row.object_path),120);
@@ -116,7 +132,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
     }
     if (action === "showroom_order") {
       const [order] = await query(`
-        select o.*,exists(select 1 from woodland.order_payments p where p.id=o.initial_payment_id and p.order_id=o.id) as initial_payment_recorded,o.updated_at::text as version,c.full_name as customer_name,c.phone as customer_phone,
+        select o.*, ${displayStatus} as display_status, exists(select 1 from woodland.order_payments p where p.id=o.initial_payment_id and p.order_id=o.id) as initial_payment_recorded,o.updated_at::text as version,c.full_name as customer_name,c.phone as customer_phone,
           m.item_code,b.verified_payments_kes,t.customer_transport_kes,payment.pending_payments_kes,
           coalesce(ss.display_name,s.display_name) as served_by_name,${confirmedTerms},
           (select coalesce(array_agg(distinct payment_method order by payment_method) filter (where payment_method is not null),array[]::text[]) from woodland.order_payments where order_id=o.id and verification_status in ('verified','pending')) as recorded_payment_methods,
@@ -125,10 +141,11 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
         left join woodland.ready_mades m on m.id=o.ready_made_id
         left join woodland.staff_accounts s on s.id=o.served_by
         left join woodland.showroom_staff ss on ss.code=o.showroom_staff_code
-        ${orderAmounts} where o.id=$1 and o.sales_type is not null`,[id]);
+        ${orderAmounts} where o.id=$1 ${me.role==="sales"?"":"and o.sales_type is not null"}`,[id]);
       if (!order) return reply({error:"Order not found"},404);
       const attachments = await query("select id,kind,original_name from woodland.order_attachments where order_id=$1 order by created_at,id",[id]);
       const customer_updates=await query("select kind,state,reason_code,due_at,payment_id from woodland.customer_update_jobs where order_id=$1 order by created_at desc limit 40",[id]);
+      if(me.role==="sales")return reply({order:salesOrder(order),attachments:[],customer_updates:customer_updates.filter(x=>x.kind==="receipt").map(x=>({kind:x.kind,state:x.state}))});
       return reply({order,attachments,customer_updates});
     }
     if (action === "showroom_photo") {
@@ -167,12 +184,90 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
     catch(error){if((error as {code?:string}).code==="P0001")return reply({error:(error as Error).message},409);throw error;}
   }
   if (req.method === "POST" && action === "showroom_save") {
-    const raw=await req.text();
+    let raw=await req.text();
     if (raw.length>24000) return reply({error:"Order details are too long"},413);
     let payload;
     try { payload=JSON.parse(raw); } catch { return reply({error:"Invalid order data"},400); }
     if (!payload || !idPattern.test(payload.id)) return reply({error:"Invalid order ID"},400);
     try {
+      // Corrections to saved orders never call the payment or lifecycle RPC.
+      if (payload.operation==="correct_customer_name" || payload.operation==="fabric_details") {
+        if (!["owner","manager"].includes(me.role)) return reply({error:"Owner or manager access required"},403);
+        if (typeof payload.version!=="string") return reply({error:"Reopen the order before editing"},400);
+        if (payload.operation==="correct_customer_name") {
+          const name=typeof payload.customer_name==="string"?payload.customer_name.trim():"";
+          const previous=typeof payload.previous_name==="string"?payload.previous_name:"";
+          if(name.length<2 || name.length>160 || !previous || previous.length>180)
+            return reply({error:"Enter a customer name between 2 and 160 characters"},400);
+          const [row]=await query(`with changed as (
+            update woodland.customers c set full_name=$3,updated_at=clock_timestamp()
+            from woodland.orders o where o.id=$1::uuid and o.updated_at::text=$2
+              and o.customer_id=c.id and c.full_name=$4
+              and exists(select 1 from woodland.staff_accounts where id=$5::uuid and active and role in ('owner','manager'))
+            returning c.id,c.full_name
+          ), audited as (
+            insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id,details)
+            select 'customer',id,'customer_name_corrected',$5::uuid,jsonb_build_object('order_id',$1::uuid,'previous_name',$4::text,'name',full_name)
+            from changed returning entity_id
+          ) select changed.* from changed join audited on changed.id=audited.entity_id`,[payload.id,payload.version,name,previous,me.id]);
+          return row?reply(row):reply({error:"Customer or order changed. Reopen the order and try again."},409);
+        }
+        const trim=(value: unknown,max: number)=>typeof value==="string"&&value.trim().length<=max?value.trim():null;
+        const colour=trim(payload.colour,120),code=trim(payload.fabric_code,120),source=trim(payload.fabric_source,180);
+        if(typeof payload.fabric_required!=="boolean" || colour===null || code===null || source===null)
+          return reply({error:"Check the fabric details and field lengths"},400);
+        const [row]=await query(`with changed as (
+          update woodland.orders o set
+            fabric_required=$3::boolean,
+            fabric_code=case when $3::boolean then nullif($4::text,'') else null end,
+            fabric_source=case when $3::boolean then nullif($5::text,'') else null end,
+            customer_specifications=case when $6::text='' then coalesce(o.customer_specifications,'{}'::jsonb)-'colour'
+              else jsonb_set(coalesce(o.customer_specifications,'{}'::jsonb),'{colour}',to_jsonb($6::text),true) end,
+            updated_at=clock_timestamp()
+          where o.id=$1::uuid and o.updated_at::text=$2 and o.sales_type is not null and o.sales_type<>'deferred'
+            and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
+            and ($3::boolean or not coalesce(o.fabric_bought,false))
+            and exists(select 1 from woodland.staff_accounts where id=$7::uuid and active and role in ('owner','manager'))
+          returning o.id,o.updated_at::text as version,o.fabric_required,o.fabric_code,o.fabric_source
+        ), audited as (
+          insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id,details)
+          select 'order',id,'showroom_fabric_details',$7::uuid,jsonb_build_object('fabric_required',fabric_required,'fabric_code',fabric_code,'fabric_source',fabric_source,'colour',$6::text)
+          from changed returning entity_id
+        ) select changed.* from changed join audited on changed.id=audited.entity_id`,
+          [payload.id,payload.version,payload.fabric_required,code,source,colour,me.id]);
+        return row?reply(row):reply({error:"Order changed, is closed or fabric is already purchased. Reopen and try again."},409);
+      }
+      if(me.role==="sales"){
+        if(payload.operation==="sales_edit"){
+          const specs=salesEdit(payload);
+          if(!specs)return reply({error:"Only furniture details can be edited by sales staff"},400);
+          const [row]=await query(`with changed as (
+            update woodland.orders o set customer_specifications=o.customer_specifications||$3::text::jsonb,updated_at=clock_timestamp()
+            where o.id=$1 and o.updated_at::text=$2 and lower(o.status) not in ('cancelled','delivered')
+              and o.operational_status is distinct from 'delivered'
+              and exists(select 1 from woodland.staff_accounts where id=$4 and active and role='sales')
+              and (coalesce(($3::text::jsonb->>'measurement_type'),o.customer_specifications->>'measurement_type','standard')<>'custom'
+                or (length(trim(coalesce($3::text::jsonb->>'dimensions',o.customer_specifications->>'dimensions','')))>0
+                and coalesce($3::text::jsonb->>'units',o.customer_specifications->>'units','') in ('cm','mm','m','in','ft')))
+            returning id,updated_at::text as version
+          ), audited as (insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id,details)
+            select 'order',id,'sales_edit',$4,jsonb_build_object('fields', (select jsonb_agg(key) from jsonb_object_keys($3::text::jsonb) key)) from changed returning entity_id)
+          select changed.* from changed join audited on changed.id=audited.entity_id`,[payload.id,payload.version,JSON.stringify(specs),me.id]);
+          return row?reply(row):reply({error:"Order changed, is closed or the specifications are invalid. Reopen and try again."},409);
+        }
+        if(payload.operation!=="create")return reply({error:"Sales may create orders or edit permitted furniture details only"},403);
+        if(!["custom","ready_made","repair","deferred"].includes(payload.sales_type))return reply({error:"Invalid sales type"},400);
+        const data=salesCreate(payload,me.id);
+        const [linked]=await query("select code from woodland.showroom_staff where staff_account_id=$1",[me.id]);
+        if(linked)data.showroom_staff_code=linked.code;
+        // A salesperson can select an available physical stock item but cannot change inventory status directly.
+        if(data.sales_type==="ready_made"){
+          if(!idPattern.test(data.ready_made_id||""))return reply({error:"Choose a valid stock item"},400);
+          const [stock]=await query("select 1 from woodland.ready_mades where id=$1 and status='Available' and source is distinct from 'dashboard_pilot_test'",[data.ready_made_id]);
+          if(!stock)return reply({error:"Stock is no longer available. Ask the manager."},409);
+        }
+        raw=JSON.stringify(data);
+      }
       const [row]=await query("select woodland.save_showroom_order_with_payment($1,$2::text::jsonb) as result",[me.id,raw]);
       return reply(row.result);
     } catch (error) {
@@ -209,8 +304,11 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
       const [item]=await query("select id from woodland.ready_mades where id=$1",[id]);
       if(!item) return reply({error:"Stock item not found"},404);
     } else {
-      const [order] = await query("select o.sales_type,o.status,o.fabric_required,exists(select 1 from woodland.operations_change_audit a where a.entity_type='order' and a.entity_id=o.id and a.operation in ('showroom_create','showroom_edit') and a.staff_id=$2 and a.created_at>now()-interval '30 minutes') as just_saved from woodland.orders o where o.id=$1",[id,me.id]);
-      if (!order?.sales_type || (order.status!=="draft"&&!order.just_saved) ||
+      const [order] = await query("select o.sales_type,o.status,o.operational_status,o.fabric_required,exists(select 1 from woodland.operations_change_audit a where a.entity_type='order' and a.entity_id=o.id and a.operation in ('showroom_create','showroom_edit') and a.staff_id=$2 and a.created_at>now()-interval '30 minutes') as just_saved from woodland.orders o where o.id=$1",[id,me.id]);
+      const mayAddFabric=kind==="fabric" && ["owner","manager"].includes(me.role) &&
+        order?.sales_type!=="deferred" && !["cancelled","delivered"].includes(String(order?.status).toLowerCase()) &&
+        order?.operational_status!=="delivered" && order?.fabric_required===true;
+      if (!order?.sales_type || (order.status!=="draft"&&!order.just_saved&&!mayAddFabric) ||
           (kind==="repair" && order.sales_type!=="repair") || (kind==="fabric" && !order.fabric_required)) {
         return reply({error:"This order does not accept that photo"},409);
       }

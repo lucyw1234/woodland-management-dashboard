@@ -10,7 +10,7 @@
     <link rel="manifest" href="/woodland.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/woodland-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/woodland-apple-180.png" />
-    <link rel="stylesheet" href="staff.css?v=20261213-order-workflow" />
+    <link rel="stylesheet" href="staff.css?v=20261215-payment-delivery" />
   </head>
   <body>
     <main>
@@ -49,7 +49,7 @@
         <button id="signin-google" type="button">Continue with Google</button>
         <button type="button" class="pwa-install-button" hidden>Install Woodland app</button>
         <p class="muted">
-          Use your approved staff email and create your own password (at least
+          New staff: choose Continue with Google using your exact approved email. Or use Create staff login and your own password (at least
           12 characters). You may be asked to verify your email before signing
           in.
         </p>
@@ -281,6 +281,15 @@
           </header>
           <div class="workspace-content">
             <section class="tab" id="overview" aria-label="Overview">
+              <section id="sales-overview" hidden>
+                <h2 id="sales-greeting">Welcome</h2>
+                <p>Find a customer order, record a payment or browse available furniture.</p>
+                <div class="sales-overview-grid">
+                  <button type="button" data-sales-tab="orders"><strong id="sales-order-count"></strong><span>All Orders</span></button>
+                  <button type="button" data-sales-tab="products"><strong id="sales-design-count"></strong><span>Design Catalogue</span></button>
+                  <button type="button" data-sales-tab="ready_mades"><strong id="sales-stock-count"></strong><span>Showroom stock available</span></button>
+                </div>
+              </section>
               <div class="metrics">
                 <article class="metric sage">
                   <span class="metric-icon"
@@ -563,7 +572,7 @@
               </div>
             </section>
             <section class="panel tab hide" id="products">
-              <h2>Product catalogue</h2>
+              <h2 class="manager-only">Product catalogue</h2><h2 class="sales-only">Design Catalogue</h2><p class="sales-only muted">Inspiration designs for made-to-order furniture. For physical stock, open Showroom Catalogue.</p>
               <div class="grid catalogue">
                 <div>
                   <form id="product-search-form" class="product-search">
@@ -639,8 +648,8 @@
               </div>
             </section>
             <section class="panel tab hide" id="ready_mades">
-              <h2>Ready-made furniture</h2>
-              <p class="muted">
+              <h2 class="manager-only">Ready-made furniture</h2><h2 class="sales-only">Showroom Catalogue</h2>
+              <p class="muted manager-only">
                 Stock changes are saved in Supabase. Excel updates are held
                 pending verification and approval.
               </p>
@@ -815,6 +824,18 @@
               <p class="muted">Staff account</p>
               <p id="staff-email"></p>
               <p id="staff-role"></p>
+              <section id="sales-profiles-admin" hidden>
+                <h3>Salesperson profiles</h3>
+                <p class="muted">Authorise a staff email, then share the invitation from their profile. Woodland does not send an email automatically. The salesperson must sign in using the exact approved email. No shared passwords.</p>
+                <form id="sales-profile-form">
+                  <label for="sales-profile-name">Full name</label>
+                  <input id="sales-profile-name" required maxlength="100" />
+                  <label for="sales-profile-email">Email address</label>
+                  <input id="sales-profile-email" type="email" required maxlength="254" />
+                  <button class="primary" type="submit">Create salesperson profile</button>
+                </form>
+                <div id="sales-profile-list"></div>
+              </section>
             </section>
             <p id="status" role="status"></p>
           </div>
@@ -831,6 +852,6 @@
       </form>
     </dialog>
     <script defer src="/woodland-install.js?v=20261212-pwa"></script>
-    <script type="module" src="staff.js?v=20261213-order-workflow"></script>
+    <script type="module" src="staff.js?v=20261216-order-corrections"></script>
   </body>
 </html>

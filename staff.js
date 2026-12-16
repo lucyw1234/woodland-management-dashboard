@@ -1,4 +1,4 @@
-import { bindShowroom, preparePhoto } from "./showroom.js?v=20261213-order-workflow";
+import { bindShowroom, preparePhoto } from "./showroom.js?v=20261216-order-corrections";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 const config = {
     url: "https://xwhxvzlsawfktnezogng.supabase.co",
@@ -18,6 +18,7 @@ function showSignIn(message) {
   authEpoch++;
   current=null;
   staffRole="";
+  document.body.classList.remove("sales-profile");
   showroomOrdersEnabled=false;
   phase2FinanceEnabled=false;
   showroomManualPaymentsEnabled=false;
@@ -85,6 +86,7 @@ async function api(action, data) {
   return j;
 }
 async function uploadPhoto(productId, file) {
+  if(staffRole==="sales")throw Error("Catalogue photos can only be managed by authorized managers.");
   const form = new FormData();
   form.append("product_id", productId);
   form.append("photo", file);
@@ -161,6 +163,117 @@ async function loadSection(render, listId, message) {
   }
 }
 
+const salesTabs=new Set(["overview","orders","products","ready_mades"]);
+let salesDisplayName="";
+function applySalesProfile(data){
+  const sales=staffRole==="sales";
+  document.body.classList.toggle("sales-profile",sales);
+  salesDisplayName=sales?data.display_name||"Woodland staff":"";
+  // Keep catalogue management controls unavailable even if a stylesheet is stale.
+  for(const id of ["addproduct","ready-form"]){
+    const form=$(id);
+    form.hidden=sales;
+    form.inert=sales;
+  }
+  for(const b of document.querySelectorAll("nav button[data-tab]")){
+    b.hidden=sales&&!salesTabs.has(b.dataset.tab);
+    if(b.dataset.tab==="products")b.querySelector("span").textContent=sales?"Design Catalogue":"Products";
+    if(b.dataset.tab==="ready_mades")b.querySelector("span").textContent=sales?"Showroom Catalogue":"Ready Mades";
+  }
+  $("sales-overview").hidden=!sales;
+  $("sales-profiles-admin").hidden=staffRole!=="owner";
+  if(sales){
+    $("sales-greeting").textContent="Welcome, "+salesDisplayName;
+    $("sales-order-count").textContent=data.orders??"";
+    $("sales-design-count").textContent=data.products??"";
+    $("sales-stock-count").textContent=data.available_stock??"";
+    for(const b of document.querySelectorAll("[data-sales-tab]"))b.onclick=()=>selectTab(b.dataset.salesTab);
+    if(!salesTabs.has(document.querySelector("nav button.on")?.dataset.tab))selectTab("overview");
+    $("showroom-search").placeholder="Customer name, order number or furniture";
+    $("product-filter").value="all";
+  }
+}
+function restrictSalesPhoto(holder) {
+  if(staffRole!=="sales")return;
+  holder.classList.add("sales-protected-image");
+  holder.dataset.watermark=salesDisplayName+" · Woodland staff";
+  holder.addEventListener("contextmenu",event=>event.preventDefault());
+  holder.addEventListener("dragstart",event=>event.preventDefault());
+  for(const img of holder.querySelectorAll("img"))img.draggable=false;
+}
+const woodlandStaffLogin="https://app.woodlandfurnitures.shop/staff.html";
+function salespersonInvitation(profile) {
+  return `Hi ${profile.display_name}, Winnie has approved your Woodland staff access.
+
+Open ${woodlandStaffLogin}
+Select Continue with Google and choose ${profile.email} (the exact approved email).
+
+If you do not have a Google account for that email, use Create staff login on the same page and follow the email verification instructions.
+
+You do not need an invitation code. Your salesperson profile links automatically after your first successful sign-in.`;
+}
+function invitationControls(profile) {
+  const controls=element("div",null,"sales-invitation-controls");
+  const copy=element("button","Copy invitation");
+  copy.type="button";
+  const email=element("a","Email invitation");
+  email.href="mailto:"+encodeURIComponent(profile.email)+"?subject="+encodeURIComponent("Your Woodland salesperson access")+"&body="+encodeURIComponent(salespersonInvitation(profile));
+  const feedback=element("p",null,"muted");
+  feedback.setAttribute("role","status");
+  copy.onclick=async()=>{
+    try {
+      await navigator.clipboard.writeText(salespersonInvitation(profile));
+      feedback.textContent="Invitation copied. Paste it into WhatsApp or email and send it to the salesperson.";
+    } catch {
+      const manual=element("textarea",null);
+      manual.readOnly=true;
+      manual.rows=8;
+      manual.value=salespersonInvitation(profile);
+      manual.setAttribute("aria-label","Invitation message to copy");
+      feedback.replaceChildren(element("p","Select and copy this invitation:"),manual);
+      manual.focus();
+      manual.select();
+    }
+  };
+  controls.append(copy,email,feedback);
+  return controls;
+}
+async function loadSalesProfiles(){
+  if(staffRole!=="owner")return;
+  const target=$("sales-profile-list");
+  target.replaceChildren(element("p","Loading profiles…"));
+  try{
+    const {profiles}=await api("sales_profiles");
+    target.replaceChildren();
+    if(!profiles.length)target.append(element("p","No salesperson profiles yet.","muted"));
+    for(const profile of profiles){
+      const card=element("article",null,"item");
+      card.append(element("strong",profile.display_name),element("p",profile.email),pill(profile.active?"Active":"Disabled"),element("p",profile.linked?"Account linked":"Awaiting first sign-in (no automatic email sent)","muted"));
+      const toggle=element("button",profile.active?"Disable access":"Restore access");
+      toggle.type="button";
+      toggle.onclick=async()=>{if(!confirm((profile.active?"Disable":"Restore")+" dashboard access for "+profile.display_name+"?"))return;
+        toggle.disabled=true;
+        try{await api("sales_profiles",{operation:"set_active",id:profile.id,active:!profile.active});await loadSalesProfiles();}
+        catch(error){showError(error);toggle.disabled=false;}
+      };
+      card.append(toggle);
+      if(profile.active&&!profile.linked)card.append(invitationControls(profile));
+      target.append(card);
+    }
+  }catch(error){target.replaceChildren(element("p",error.message,"alert"));}
+}
+$("sales-profile-form").onsubmit=async event=>{
+  event.preventDefault();
+  if(staffRole!=="owner")return;
+  const submit=event.target.querySelector("button[type=submit]");
+  submit.disabled=true;
+  try{
+    await api("sales_profiles",{operation:"create",display_name:$("sales-profile-name").value,email:$("sales-profile-email").value});
+    event.target.reset();$("status").textContent="Salesperson authorised. Use Copy invitation or Email invitation below to send the sign-in instructions. No automatic email was sent.";await loadSalesProfiles();
+  }catch(error){showError(error);}
+  finally{submit.disabled=false;}
+};
+
 async function refresh() {
   try {
     const epoch=authEpoch;
@@ -187,6 +300,12 @@ async function refresh() {
     $("staff-email").textContent = session.user?.email || "";
     $("login").classList.add("hide");
     $("app").classList.remove("hide");
+    applySalesProfile(data);
+    if(staffRole==="sales"){
+      await Promise.all([loadSection(showProducts,"productlist","Unable to load the design catalogue."),loadSection(showReadyMades,"ready-list","Unable to load the showroom catalogue.")]);
+      if(!$("orders").classList.contains("hide"))await showroom.refresh();
+      return;
+    }
     if (!$("orders").classList.contains("hide")) void showroom.refresh();
     await Promise.all([
       loadSection(showHandoffs, "handofflist", "Unable to load handoffs.").then(
@@ -215,7 +334,9 @@ async function refresh() {
     ]);
   } catch (error) {
     if ($("app").classList.contains("hide"))
-      $("authmsg").textContent = error.message;
+      $("authmsg").textContent = error.message==="Account not authorised for Woodland staff access"
+        ? "This email is not approved for Woodland staff access. Choose Continue with Google again and select the exact email Winnie approved."
+        : error.message;
     else showError(error);
   }
 }
@@ -534,6 +655,7 @@ function openProductPhotoViewer(urls, initialIndex, productName, source=null) {
   close.onclick = () => dialog.close();
   nav.append(previous, counter, next);
   dialog.append(close, image, nav);
+  restrictSalesPhoto(dialog);
   if(loader) dialog.append(loader.retry);
   dialog.onclose = () => dialog.remove();
   dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
@@ -564,6 +686,7 @@ function renderProductPhoto(card, product) {
   photo.loading="lazy";
   photo.referrerPolicy="no-referrer";
   main.append(photo);
+  restrictSalesPhoto(main);
   main.onclick=()=>openProductPhotoViewer([],currentIndex,product.name,source);
   const strip=element("div",null,"product-gallery-thumbnails");
   const thumbs=[];
@@ -576,6 +699,7 @@ function renderProductPhoto(card, product) {
     image.loading="lazy";
     image.referrerPolicy="no-referrer";
     thumb.append(image);
+    restrictSalesPhoto(thumb);
     thumb.onclick=()=>select(index);
     loader.load(image,index);
     strip.append(thumb);
@@ -686,9 +810,9 @@ async function showProducts() {
     card.append(
       details([
         ["Starting price", money(product.starting_price_kes)],
-        ["Availability", titleCase(product.availability)],
+        ["Availability", staffRole==="sales"?"Design reference, confirm with showroom":titleCase(product.availability)],
       ]),
-      pill(product.catalog_approved ? "approved" : "draft"),
+      ...(staffRole==="sales"?[]:[pill(product.catalog_approved ? "approved" : "draft")]),
     );
     if (
       !product.catalog_approved &&
@@ -726,6 +850,7 @@ async function showProducts() {
       };
       card.append(document.createElement("br"), approve);
     } else card.append(document.createElement("br"));
+    if(staffRole==="sales"){$("productlist").append(card);continue;}
     const edit = element("button", "Edit");
     edit.onclick = () => {
       if(productSaving)return;
@@ -856,6 +981,7 @@ function readyPhotoPanel(card,record) {
           } catch(error){showError(error);}
         };
         open.append(thumbnail);
+        restrictSalesPhoto(open);
         gallery.append(open);
       });
     } catch(error){text.textContent=error.message;}
@@ -866,6 +992,7 @@ function readyPhotoPanel(card,record) {
   card.append(gallery,text,refreshPhotos);
   refreshPhotos.hidden=!record.photo_count;
   if(record.photo_count) void reload();
+  if(staffRole==="sales")return;
   const edit=element("details");
   edit.append(element("summary","Add stock photos"));
   const picker=readyPhotoPicker(edit);
@@ -889,6 +1016,21 @@ function readyPhotoPanel(card,record) {
 async function showReadyMades() {
   const { ready_mades: records } = await api("ready_mades");
   $("ready-list").replaceChildren();
+  if(staffRole==="sales"){
+    for(const record of records){
+      const card=element("article",null,"item sales-stock-card");
+      card.append(element("h3",record.name),pill(record.status),details([["Stock code",record.item_code],["Colour",record.colour],["Price",money(record.selling_price_kes)]]));
+      if(record.photo_count)readyPhotoPanel(card,record);
+      if(record.status==="Available"){
+        const order=element("button","Create order for this item","primary");
+        order.type="button";order.onclick=()=>{selectTab("orders");void showroom.newOrder(record);};
+        card.append(order);
+      }else card.append(element("p","Reserved. Ask the manager before accepting an order.","muted"));
+      $("ready-list").append(card);
+    }
+    if(!records.length)$("ready-list").append(element("p","No showroom items are currently available.","muted"));
+    return;
+  }
   for (const record of records) {
     const card = element("article", null, "item");
     const test = record.source === "dashboard_pilot_test";
@@ -1573,6 +1715,7 @@ let readyCreateRequest=crypto.randomUUID();
 let savedStock=null;
 $("ready-form").onsubmit = async (e) => {
   e.preventDefault();
+  if(staffRole==="sales")return;
   const submit = e.currentTarget.querySelector("[type=submit]");
   if (submit.disabled) return;
   submit.disabled = true;
@@ -1637,6 +1780,7 @@ async function searchIssuedReceipts() {
 $("phase2-receipt-search").onsubmit=event=>{event.preventDefault();void searchIssuedReceipts();};
 
 function selectTab(tab) {
+  if(staffRole==="sales"&&!salesTabs.has(tab))return;
   for (const button of document.querySelectorAll("nav button")) {
     const active = button.dataset.tab === tab;
     button.classList.toggle("on", active);
@@ -1647,6 +1791,8 @@ function selectTab(tab) {
     panel.classList.toggle("hide", panel.id !== tab);
   $("status").textContent = "";
   if (tab === "orders") void showroom.refresh();
+  if (tab === "ready_mades" && staffRole==="sales")void showReadyMades();
+  if (tab === "settings" && staffRole==="owner")void loadSalesProfiles();
   if (tab === "payments_receipts") {
     const enabled=phase2FinanceEnabled && ["owner","manager"].includes(staffRole);
     $("phase2-receipts").classList.toggle("hide",!enabled);
@@ -1838,6 +1984,7 @@ $("resume-ai").onclick = async () => {
 };
 $("addproduct").onsubmit = async (event) => {
   event.preventDefault();
+  if(staffRole==="sales")return;
   const form = event.currentTarget;
   const submit = form.querySelector("[type=submit]");
   if (productSaving) return;

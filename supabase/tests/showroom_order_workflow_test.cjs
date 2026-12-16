@@ -19,14 +19,14 @@ class Option {constructor(text,value){this.text=text;this.value=value;this.disab
 const calls=[];let allow=true,staffRole='owner',failure=false,refreshCount=0;
 const ctx=vm.createContext({
   Option,document:{createElement:t=>new Element(t),createElementNS:(_,t)=>new Element(t)},
-  navigator:{userAgent:'Android'},role:()=>staffRole,
+  salesRole:()=>staffRole==="sales",navigator:{userAgent:'Android'},role:()=>staffRole,
   window:{confirm:()=>allow},api:async(action,data)=>{calls.push({action,data});if(failure)throw Error('Stale version');},
   refresh:async()=>{refreshCount++},results:new Element('results'),errorText:e=>e.message,
   openOrder:()=>{},showLegacyOrders:()=>{},byId:()=>{},
 });
 vm.runInContext(source.slice(0,source.indexOf('export async function preparePhoto')),ctx);
-vm.runInContext(source.slice(source.indexOf('  function quickStatus(row)'),source.indexOf('  async function refresh()')),ctx);
-vm.runInContext(source.slice(source.indexOf('  function orderCell(row)'),source.indexOf('  async function openOrder(id)')),ctx);
+vm.runInContext(source.slice(source.indexOf('  function deliveryBlockReason(row)'),source.indexOf('  async function refresh()')),ctx);
+vm.runInContext(source.slice(source.indexOf('  function orderCell(row)'),source.indexOf('  async function openOrder(id,')),ctx);
 const base={id:'synthetic-order',external_order_id:'WDL-2026-000001',version:'v1',sales_type:'custom',display_status:'pending',frame_work_status:'pending',customer_phone:'+254700000001'};
 const status=row=>{ctx.row=row;return vm.runInContext('quickStatus(row)',ctx)};
 (async()=>{
@@ -44,7 +44,10 @@ const status=row=>{ctx.row=row;return vm.runInContext('quickStatus(row)',ctx)};
  control=status({...base,display_status:'fabrication',frame_work_status:'completed'});
  assert.equal(control.options.find(o=>o.value==='frames_ready').disabled,true);
  assert.equal(control.options.find(o=>o.value==='delivered').disabled,true);
- control=status({...base,display_status:'ready',frame_work_status:'completed'});
+ control=status({...base,display_status:'ready',frame_work_status:'completed',terms_confirmed:true,total_payable_kes:25000,balance_kes:5000});
+ assert.equal(control.options.find(o=>o.value==='delivered').disabled,true);
+ control.value='delivered';const unpaid=calls.length;await control.onchange();assert.equal(calls.length,unpaid);
+ control=status({...base,display_status:'ready',frame_work_status:'completed',terms_confirmed:true,total_payable_kes:25000,balance_kes:0});
  assert.equal(control.options.find(o=>o.value==='delivered').disabled,false);
  allow=false;control.value='delivered';const before=calls.length;await control.onchange();assert.equal(calls.length,before);assert.equal(control.value,'ready');
  allow=true;control.value='delivered';await control.onchange();assert.equal(calls.at(-1).data.delivery_confirmed,true);
@@ -56,7 +59,7 @@ const status=row=>{ctx.row=row;return vm.runInContext('quickStatus(row)',ctx)};
  ctx.row=base;const cell=vm.runInContext('orderCell(row)',ctx);
  assert.equal(cell.className,'showroom-order-cell');assert.equal(cell.children[0].textContent,'WDL-2026-01');const contacts=cell.children[1].children;
  assert.equal(contacts[0].href,'tel:+254700000001');assert.match(contacts[1].href,/com\.whatsapp\.w4b/);assert.equal(contacts[2].href,'sms:+254700000001');
- staffRole='manager';const managerCell=vm.runInContext('orderCell(row)',ctx);assert.equal(managerCell.children[1].children[1].href,'https://wa.me/254700000001');
+ staffRole='sales';const SC=vm.runInContext('orderCell(row)',ctx);assert.equal(SC.children[1].children.length,0);staffRole='manager';const managerCell=vm.runInContext('orderCell(row)',ctx);assert.equal(managerCell.children[1].children[1].href,'https://wa.me/254700000001');
  assert.match(html,/data-order-view="production"[^>]*>Pending Fabrication<\/button>/);
  assert.match(source,/Purchase status","Status"/);assert.match(source,/Framework status","Inspiration photos"/);assert.match(source,/Next instalment","Status"/);
  assert.match(edge,/when 'production' then \(o.sales_type='custom' or o.sales_type is null\) and \$\{displayStatus\}='production'/);
