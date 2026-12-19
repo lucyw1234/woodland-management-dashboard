@@ -1,4 +1,4 @@
-import { bindShowroom, preparePhoto } from "./showroom.js?v=20261219-photo-storage";
+import { bindShowroom, preparePhoto } from "./showroom.js?v=20261219-winnie-updates";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 const config = {
     url: "https://xwhxvzlsawfktnezogng.supabase.co",
@@ -1777,6 +1777,24 @@ async function searchIssuedReceipts() {
         ["Customer",receipt.customer],["Order",receipt.external_order_id],["Amount",money(receipt.amount_kes)],
         ["Issued",displayDate(receipt.generated_at)],["WhatsApp",receipt.delivery_state||"Not sent"]
       ]));
+      const download=element("button","Download receipt PDF");
+      download.onclick=async()=>{try{const {url}=await api("phase2_download&"+new URLSearchParams({id:receipt.id}));const a=element("a");a.href=url;a.target="_blank";a.rel="noopener";a.click();}catch(error){alert(error.message);}};
+      card.append(download);
+      if(receipt.corrected_copy){
+        const corrected=element("button","Download corrected receipt");
+        corrected.onclick=async()=>{try{const {url}=await api("phase2_corrected_download&"+new URLSearchParams({id:receipt.id}));const a=element("a");a.href=url;a.target="_blank";a.rel="noopener";a.click();}catch(error){alert(error.message);}};
+        card.append(element("p","Corrected copy: "+receipt.current_customer),corrected);
+      }
+      if(!receipt.corrected_copy&&receipt.current_customer&&receipt.current_customer!==receipt.customer){
+        card.append(element("p","Saved name: "+receipt.current_customer));
+        const correct=element("button","Correct receipt name");
+        correct.onclick=async()=>{
+          if(!confirm("Correct "+receipt.receipt_number+" from "+receipt.customer+" to "+receipt.current_customer+"? No payment or receipt number will change. The corrected PDF can be downloaded and forwarded manually."))return;
+          correct.disabled=true;
+          try{await api("phase2_correct_name&"+new URLSearchParams({id:receipt.id}),{previous_name:receipt.customer,current_name:receipt.current_customer});await searchIssuedReceipts();alert("Corrected receipt ready. Download the PDF and forward it to the customer.");}catch(error){alert(error.message);correct.disabled=false;}
+        };
+        card.append(correct);
+      }
       target.append(card);
     }
   } catch(error) {
@@ -2059,3 +2077,4 @@ $("addproduct").onsubmit = async (event) => {
     renderPendingProductPhotos();
   }
 };
+
