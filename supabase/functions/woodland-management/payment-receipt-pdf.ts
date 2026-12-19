@@ -17,6 +17,7 @@ type ReceiptSnapshot = {
   purpose: string;
   staff: string;
   taxInvoice?: string;
+  correctedName?: boolean;
 };
 
 const small = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
@@ -88,6 +89,7 @@ export async function renderPaymentReceipt(snapshot: ReceiptSnapshot, logoPng: U
   text("87 Junction along Waiyaki Highway", 158, 766, 11, regular, white);
   text("0721 897 920  |  0707 013 834", 158, 748, 11, regular, white);
   if (sample) text("DESIGN SAMPLE - FICTIONAL DETAILS", left, 688, 9, bold, forestGreen);
+  else if(snapshot.correctedName)text("CORRECTED COPY - CUSTOMER NAME ONLY",left,688,9,bold,forestGreen);
   text("PAYMENT RECEIPT", left, 655, 27, bold, forestGreen);
   text(snapshot.receiptNumber, left, 631, 12, bold);
   aligned(issued, 631, 10, regular, muted);
@@ -131,3 +133,4 @@ export async function renderPaymentReceipt(snapshot: ReceiptSnapshot, logoPng: U
   text("Thank you for choosing Woodland.", left, 53, 11, bold, forestGreen);
   return await doc.save();
 }
+
