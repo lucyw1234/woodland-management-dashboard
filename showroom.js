@@ -220,30 +220,58 @@ function contactActions(role=()=> "") {
 }
 
 
-export async function preparePhoto(file) {
-  const supported=["image/jpeg","image/png","image/webp"].includes(file.type);
-  if (!file.size || file.size>40*1024*1024) throw Error("Choose a photograph under 40 MB.");
-  if(supported && file.size<=4194304) return file;
-  const url=URL.createObjectURL(file);
+// Compress on the device, before any upload. Keep a quality floor and do not
+// enlarge small images. Order reference photos use the same conservative floor.
+export async function preparePhoto(file, options = {}) {
+  const target = options.targetBytes || 150 * 1024;
+  const ceiling = options.maxBytes || 200 * 1024;
+  const supported = ["image/jpeg","image/png","image/webp"].includes(file.type);
+  if (!file.size || file.size > 40 * 1024 * 1024) throw Error("Choose a photograph under 40 MB.");
+  if (supported && file.size <= ceiling) return file;
+  const url = URL.createObjectURL(file);
+  let image;
   try {
-    const image=new Image();
-    image.src=url;
+    image = new Image();
+    image.src = url;
     await image.decode();
-    const scale=Math.min(1,2560/Math.max(image.naturalWidth,image.naturalHeight));
-    const canvas=node("canvas");
-    canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
-    canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
-    const context=canvas.getContext("2d");
-    context.fillStyle="#fff";
-    context.fillRect(0,0,canvas.width,canvas.height);
-    context.drawImage(image,0,0,canvas.width,canvas.height);
-    for(const quality of [0.9,0.8]){
-      const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",quality));
-      if(blob && blob.size<=4194304) return new File([blob],file.name.replace(/\.[^.]+$/,"")+".jpg",{type:blob.type});
-    }
+    if (!image.naturalWidth || !image.naturalHeight) throw Error("Invalid image dimensions.");
   } catch {
     throw Error("This browser could not open the image. For HEIC, select a JPEG copy or use the camera’s Most Compatible setting.");
-  } finally {URL.revokeObjectURL(url);}
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  const canvas = node("canvas");
+  let best = null;
+  try {
+    const originalSide = Math.max(image.naturalWidth,image.naturalHeight);
+    for (const maxSide of [1600, 1400, 1200, 1050, 960]) {
+      const scale = Math.min(1,maxSide/originalSide);
+      const width = Math.max(1,Math.round(image.naturalWidth*scale));
+      const height = Math.max(1,Math.round(image.naturalHeight*scale));
+      if (canvas.width === width && canvas.height === height && best) continue;
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+      if (!context) throw Error("Image processing is unavailable.");
+      context.fillStyle = "#fff";
+      context.fillRect(0,0,width,height);
+      context.drawImage(image,0,0,width,height);
+      let acceptable = null;
+      for (const quality of [0.86,0.80,0.74,0.68]) {
+        const blob = await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",quality));
+        if (!blob || !blob.size || blob.type !== "image/jpeg") continue;
+        if (!best || blob.size < best.size) best = blob;
+        if (blob.size <= ceiling && !acceptable) acceptable = blob;
+        if (blob.size <= target) break;
+      }
+      if (acceptable) return new File([acceptable],file.name.replace(/\.[^.]+$/,"")+".jpg",{type:"image/jpeg"});
+    }
+    // Preserve legibility instead of forcing very low quality to hit a byte limit.
+    if (supported && file.size <= 4194304 && (!best || best.size >= file.size)) return file;
+    if (best && best.size <= 4194304) return new File([best],file.name.replace(/\.[^.]+$/,"")+".jpg",{type:"image/jpeg"});
+  } finally {
+    canvas.width=0;canvas.height=0;
+  }
   throw Error("This photograph is too large. Choose a smaller copy.");
 }
 
@@ -376,7 +404,16 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         holder.replaceChildren(button("Retry "+label,()=>load()));
       }
     };
-    void load();
+    // Fetch signed photo URLs only when a row is visible or staff request it.
+    const open=button("Load "+label,()=>{ observer?.disconnect(); void load(); });
+    holder.append(open);
+    let observer=null;
+    if ("IntersectionObserver" in window) {
+      observer=new IntersectionObserver(entries=>{
+        if(entries.some(entry=>entry.isIntersecting)){observer.disconnect(); void load();}
+      },{rootMargin:"0px"});
+      observer.observe(holder);
+    }
     return holder;
   }
 
