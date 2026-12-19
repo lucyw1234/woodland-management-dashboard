@@ -787,7 +787,8 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
           event.preventDefault();
           return run(async()=>{
             const selected=required.checked?Array.from(images.files):[];
-            const prepared=await Promise.all(selected.map(preparePhoto));
+            const prepared=[];
+            for (const original of selected) prepared.push(await preparePhoto(original));
             const saved=await api("showroom_save",{id:order.id,version:fabricVersion,operation:"fabric_details",fabric_required:required.checked,colour:colour.value,fabric_code:code.value,fabric_source:source.value});
             fabricVersion=saved.version;
             for(const file of prepared){
