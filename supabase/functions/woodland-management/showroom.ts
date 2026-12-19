@@ -113,10 +113,12 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
         order by name,id limit 25`,[needle]) });
     }
     if (action === "showroom_staff") {
-      if(me.role==="sales")return reply({me:me.id,staff:[],showroom_staff:[]});
-      const showroom_staff = await query("select code as id,display_name,staff_account_id=$1 as current from woodland.showroom_staff order by position",[me.id]);
+      
+      const showroom_staff = await query("select code as id,display_name,staff_account_id=$1 as current from woodland.showroom_staff ss where ss.staff_account_id is null or exists(select 1 from woodland.staff_accounts sa where sa.id=ss.staff_account_id and sa.active) order by position",[me.id]);
       const staff = await query("select id,display_name from woodland.staff_accounts where active order by display_name,id");
-      return reply({ me:me.id, staff, showroom_me:showroom_staff.find(person=>person.current)?.id, showroom_staff });
+      const unlinked=await query("select 'account:'||id::text as id,display_name,id=$1 as current from woodland.staff_accounts a where active and role in ('owner','manager','sales') and not exists(select 1 from woodland.showroom_staff ss where ss.staff_account_id=a.id) order by display_name,id",[me.id]);
+      showroom_staff.push(...unlinked);
+      return reply({ me:me.id, staff:me.role==="sales"?[]:staff, showroom_me:showroom_staff.find(person=>person.current)?.id, showroom_staff });
     }
     if (!idPattern.test(id)) return reply({error:"Select a valid record"},400);
     if (action === "showroom_stock_media") {
@@ -145,11 +147,11 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
       if (!order) return reply({error:"Order not found"},404);
       const attachments = await query("select id,kind,original_name from woodland.order_attachments where order_id=$1 order by created_at,id",[id]);
       const customer_updates=await query("select kind,state,reason_code,due_at,payment_id from woodland.customer_update_jobs where order_id=$1 order by created_at desc limit 40",[id]);
-      if(me.role==="sales")return reply({order:salesOrder(order),attachments:[],customer_updates:customer_updates.filter(x=>x.kind==="receipt").map(x=>({kind:x.kind,state:x.state}))});
+      if(me.role==="sales")return reply({order:salesOrder(order),attachments:attachments.map(({id,kind})=>({id,kind})),customer_updates:customer_updates.filter(x=>x.kind==="receipt").map(x=>({kind:x.kind,state:x.state}))});
       return reply({order,attachments,customer_updates});
     }
     if (action === "showroom_photo") {
-      const [file] = await query("select object_path from woodland.order_attachments where id=$1",[id]);
+      const [file] = await query("select object_path,kind from woodland.order_attachments where id=$1",[id]);
       if (!file) return reply({error:"Photo not found"},404);
       const {data,error} = await storage().createSignedUrl(file.object_path,120);
       if (error) return reply({error:"Photo unavailable"},502);
@@ -192,7 +194,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
     try {
       // Corrections to saved orders never call the payment or lifecycle RPC.
       if (payload.operation==="correct_customer_name" || payload.operation==="fabric_details") {
-        if (!["owner","manager"].includes(me.role)) return reply({error:"Owner or manager access required"},403);
+        if (!["owner","manager"].includes(me.role) && !(me.role==="sales"&&payload.operation==="fabric_details")) return reply({error:"Owner or manager access required"},403);
         if (typeof payload.version!=="string") return reply({error:"Reopen the order before editing"},400);
         if (payload.operation==="correct_customer_name") {
           const name=typeof payload.customer_name==="string"?payload.customer_name.trim():"";
@@ -214,7 +216,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
         }
         const trim=(value: unknown,max: number)=>typeof value==="string"&&value.trim().length<=max?value.trim():null;
         const colour=trim(payload.colour,120),code=trim(payload.fabric_code,120),source=trim(payload.fabric_source,180);
-        if(typeof payload.fabric_required!=="boolean" || colour===null || code===null || source===null)
+        if(typeof payload.fabric_required!=="boolean" || colour===null || code===null || source===null || (me.role==="sales"&&[colour,code,source].some(v=>scrubContact(v)!==v)))
           return reply({error:"Check the fabric details and field lengths"},400);
         const [row]=await query(`with changed as (
           update woodland.orders o set
@@ -227,7 +229,8 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
           where o.id=$1::uuid and o.updated_at::text=$2 and o.sales_type is not null and o.sales_type<>'deferred'
             and lower(o.status) not in ('cancelled','delivered') and o.operational_status is distinct from 'delivered'
             and ($3::boolean or not coalesce(o.fabric_bought,false))
-            and exists(select 1 from woodland.staff_accounts where id=$7::uuid and active and role in ('owner','manager'))
+            and (not coalesce(o.fabric_bought,false) or exists(select 1 from woodland.staff_accounts where id=$7 and role in ('owner','manager')))
+            and exists(select 1 from woodland.staff_accounts where id=$7::uuid and active and role in ('owner','manager','sales'))
           returning o.id,o.updated_at::text as version,o.fabric_required,o.fabric_code,o.fabric_source
         ), audited as (
           insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id,details)
@@ -258,8 +261,19 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
         if(payload.operation!=="create")return reply({error:"Sales may create orders or edit permitted furniture details only"},403);
         if(!["custom","ready_made","repair","deferred"].includes(payload.sales_type))return reply({error:"Invalid sales type"},400);
         const data=salesCreate(payload,me.id);
-        const [linked]=await query("select code from woodland.showroom_staff where staff_account_id=$1",[me.id]);
-        if(linked)data.showroom_staff_code=linked.code;
+        const selected=String(payload.showroom_staff_code||"");
+        if(!selected)return reply({error:"Choose who served the customer"},400);
+        if(selected.startsWith("account:")){
+          const staffId=selected.slice(8);
+          if(!idPattern.test(staffId))return reply({error:"Invalid staff member"},400);
+          const [person]=await query("select id from woodland.staff_accounts where id=$1 and active and role in ('owner','manager','sales')",[staffId]);
+          if(!person)return reply({error:"Choose an active showroom staff member"},400);
+          data.served_by=person.id;
+        }else{
+          const [linked]=await query("select code from woodland.showroom_staff ss where code=$1 and (ss.staff_account_id is null or exists(select 1 from woodland.staff_accounts sa where sa.id=ss.staff_account_id and sa.active))",[selected]);
+          if(!linked)return reply({error:"Choose an active showroom staff member"},400);
+          data.showroom_staff_code=linked.code;
+        }
         // A salesperson can select an available physical stock item but cannot change inventory status directly.
         if(data.sales_type==="ready_made"){
           if(!idPattern.test(data.ready_made_id||""))return reply({error:"Choose a valid stock item"},400);
@@ -267,6 +281,13 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
           if(!stock)return reply({error:"Stock is no longer available. Ask the manager."},409);
         }
         raw=JSON.stringify(data);
+      }
+      if(me.role!=="sales"&&typeof payload.showroom_staff_code==="string"&&payload.showroom_staff_code.startsWith("account:")){
+        const staffId=payload.showroom_staff_code.slice(8);
+        if(!idPattern.test(staffId))return reply({error:"Invalid staff member"},400);
+        const [person]=await query("select id from woodland.staff_accounts where id=$1 and active and role in ('owner','manager','sales')",[staffId]);
+        if(!person)return reply({error:"Choose an active showroom staff member"},400);
+        delete payload.showroom_staff_code;payload.served_by=person.id;raw=JSON.stringify(payload);
       }
       const [row]=await query("select woodland.save_showroom_order_with_payment($1,$2::text::jsonb) as result",[me.id,raw]);
       return reply(row.result);
@@ -308,7 +329,7 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
       const mayAddFabric=kind==="fabric" && ["owner","manager"].includes(me.role) &&
         order?.sales_type!=="deferred" && !["cancelled","delivered"].includes(String(order?.status).toLowerCase()) &&
         order?.operational_status!=="delivered" && order?.fabric_required===true;
-      if (!order?.sales_type || (order.status!=="draft"&&!order.just_saved&&!mayAddFabric) ||
+      if (!order?.sales_type || (me.role==="sales" && (["cancelled","delivered"].includes(String(order.status).toLowerCase()) || order.operational_status==="delivered")) || (me.role!=="sales"&&order.status!=="draft"&&!order.just_saved&&!mayAddFabric) ||
           (kind==="repair" && order.sales_type!=="repair") || (kind==="fabric" && !order.fabric_required)) {
         return reply({error:"This order does not accept that photo"},409);
       }
@@ -348,3 +369,4 @@ export async function showroom(req: Request, url: URL, action: string, me: Staff
   }
   return reply({error:"Unknown order action"},404);
 }
+
