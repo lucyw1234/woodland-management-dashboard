@@ -1,4 +1,4 @@
-import { bindShowroom, preparePhoto } from "./showroom.js?v=20261216-order-corrections";
+import { bindShowroom, preparePhoto } from "./showroom.js?v=20261219-photo-storage";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 const config = {
     url: "https://xwhxvzlsawfktnezogng.supabase.co",
