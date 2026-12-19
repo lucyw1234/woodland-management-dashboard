@@ -988,10 +988,16 @@ function readyPhotoPanel(card,record) {
   };
   const refreshPhotos=element("button","Refresh photos");
   refreshPhotos.type="button";
-  refreshPhotos.onclick=reload;
+  let stockObserver=null;
+  refreshPhotos.onclick=()=>{stockObserver?.disconnect(); return reload();};
   card.append(gallery,text,refreshPhotos);
   refreshPhotos.hidden=!record.photo_count;
-  if(record.photo_count) void reload();
+  if(record.photo_count && "IntersectionObserver" in window){
+    stockObserver=new IntersectionObserver(entries=>{
+      if(entries.some(entry=>entry.isIntersecting)){stockObserver.disconnect(); void reload();}
+    },{rootMargin:"0px"});
+    stockObserver.observe(refreshPhotos);
+  }
   if(staffRole==="sales")return;
   const edit=element("details");
   edit.append(element("summary","Add stock photos"));
