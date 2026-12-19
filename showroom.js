@@ -310,6 +310,11 @@ function lookup(parent,label,name,initial,search,format) {
   shell.className="showroom-wide showroom-fields";
   parent.append(shell);
   const input=field(shell,"Search "+label.toLowerCase(),"",null,{type:"search"});
+  input.placeholder=name==="customer_id"?"Type a customer name":"Type to search";
+  const searchButton=button("Search",()=>load());
+  shell.append(searchButton);
+  const matches=node("div");matches.className="showroom-wide";matches.setAttribute("aria-live","polite");shell.append(matches);
+  input.addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();load();}});
   const select=field(shell,label,name,null,{choices:{},placeholder:"Choose a result"});
   let selected=initial;
   let recordsById=new Map(initial ? [[initial.id,initial]] : []);
@@ -319,13 +324,21 @@ function lookup(parent,label,name,initial,search,format) {
   async function load() {
     const serial=++request;
     try {
-      const records=await search(input.value);
+      const records=name==="customer_id"&&input.value.trim().length<2?[]:await search(input.value.trim());
       if (serial!==request) return;
       for (const item of records) recordsById.set(item.id,item);
       const choices=Object.fromEntries(records.map(item=>[item.id,format(item)]));
       if (selected) choices[selected.id]=selected.label;
       options(select,choices,"Choose a result");
       if (selected) select.value=selected.id;
+      matches.replaceChildren();
+      if(name==="customer_id"&&input.value.trim().length>=2){
+        if(!records.length)matches.append(node("p","No matching saved customers."));
+        for(const item of records){
+          const row=button(format(item),()=>{select.value=item.id;select.dispatchEvent(new Event("change"));matches.replaceChildren(node("p","Selected: "+format(item)));});
+          row.style.display="block";row.style.width="100%";row.style.textAlign="left";matches.append(row);
+        }
+      }
     } catch {
       if (serial===request && !selected) options(select,{},"Search unavailable. Try again.");
     }
@@ -334,7 +347,7 @@ function lookup(parent,label,name,initial,search,format) {
     select.add(new Option(selected.label,selected.id));
     select.value=selected.id;
   }
-  input.onfocus=load;
+  input.onfocus=()=>{if(input.value.trim().length>=2 || name!=="customer_id")load();};
   input.oninput=()=>{ clearTimeout(timer); timer=setTimeout(load,250); };
   return {select,shell,recordsById};
 }
@@ -400,6 +413,28 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         };
         image.src=url;
         holder.replaceChildren(link);
+        if(!salesRole()){
+          const share=button("Share photo",async()=>{
+            share.disabled=true;
+            try{
+              const fresh=await get("showroom_photo",{id});
+              const response=await fetch(fresh.url);
+              if(!response.ok)throw Error("Photo unavailable");
+              const blob=await response.blob();
+              const ext=blob.type==="image/png"?"png":blob.type==="image/webp"?"webp":"jpg";
+              const file=new File([blob],"Woodland-photo."+ext,{type:blob.type});
+              share.textContent="Share now";
+              share.onclick=async()=>{
+                if(navigator.canShare?.({files:[file]})){
+                  try{await navigator.share({files:[file]});}catch(e){if(e.name!=="AbortError")alert("Sharing failed. Try again.");}
+                }else{
+                  const local=URL.createObjectURL(file);const a=node("a");a.href=local;a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(local),60000);
+                }
+              };
+            }catch(e){alert(errorText(e));}finally{share.disabled=false;}
+          });
+          holder.append(share);
+        }
       } catch {
         holder.replaceChildren(button("Retry "+label,()=>load()));
       }
@@ -653,10 +688,23 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     summary.append(node("h3",order.customer_name||"Customer"),node("p",(order.showroom_product||order.product_name||"Furniture")+" · "+quickStatus(order)),
       node("p","Served by: "+(order.served_by_name||"Not recorded")),financialSummary(order));
     editor.append(summary);
+    const detailSection=node("section");
+    const display=group(detailSection,"Order specifications");
+    for(const [label,value] of [["Frame description",specs.frame],["Stitching specifications",specs.stitching],["Repair details",specs.repair_details],["Colour",specs.colour],["Measurements",[specs.measurement_type,specs.dimensions,specs.units].filter(Boolean).join(" ")],["Extras",specs.extras],["Fabric required",order.fabric_required?"Yes":"No"],["Fabric code",order.fabric_code],["Fabric supplier",order.fabric_source],["Fabric bought",order.fabric_bought?"Yes":"No"],["Production timeline (days)",order.timeline_days],["Expected delivery",order.delivery_date?nairobi(order.delivery_date,Boolean(order.scheduled_delivery_time)):null],["Delivery arrangement",order.handover_method],["Platform source",order.platform_source]]){
+      if(value!==null&&value!==undefined&&value!==""){const item=node("div");item.append(node("strong",label),node("p",String(value)));display.append(item);}
+    }
+    for(const [kind,label] of [["inspiration","Inspiration photos"],["fabric","Fabric photos"],["repair","Repair photos"]]){
+      const items=(detail.attachments||[]).filter(a=>a.kind===kind);
+      if(items.length){display.append(node("h4",label));for(const item of items)display.append(photo(item.id,label));}
+    }
+    editor.append(detailSection);
     if(!["delivered","cancelled"].includes(String(order.status).toLowerCase())&&order.display_status!=="delivered"){
       const form=node("form");
       const fields=group(form,"Furniture details");
       field(fields,"Colour","colour",specs.colour,{maxLength:120});
+      if(order.sales_type==="custom")field(fields,"Frame description","frame",specs.frame,{maxLength:1000,textarea:true,wide:true});
+      if(order.sales_type!=="ready_made")field(fields,"Stitching specifications","stitching",specs.stitching,{maxLength:1000,textarea:true,wide:true});
+      if(order.sales_type==="repair")field(fields,"Repair details","repair_details",specs.repair_details,{maxLength:2000,textarea:true,wide:true});
       field(fields,"Additional details","extras",specs.extras,{maxLength:2000,textarea:true,wide:true});
       if(order.sales_type==="custom"){
         const measurement=field(fields,"Measurement type","measurement_type",specs.measurement_type||"standard",{choices:{standard:"Standard",custom:"Custom"},required:true});
@@ -680,6 +728,39 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         });
       };
       editor.append(form);
+      if(order.sales_type && order.sales_type!=="deferred"){
+        const fabricForm=node("form"); const fabric=group(fabricForm,"Edit fabric selection");
+        const required=field(fabric,"Fabric required","fabric_required",order.fabric_required,{type:"checkbox",disabled:Boolean(order.fabric_bought)});
+        const colour=field(fabric,"Colour","colour",specs.colour,{maxLength:120});
+        const code=field(fabric,"Fabric code","fabric_code",order.fabric_code,{maxLength:120});
+        const source=field(fabric,"Supplier or source","fabric_source",order.fabric_source,{maxLength:180});
+        const toggle=()=>{for(const control of [code,source]){control.disabled=!required.checked;control.parentElement.hidden=!required.checked;}};
+        required.onchange=toggle;toggle();
+        const submit=node("button","Save fabric selection");submit.type="submit";fabricForm.append(submit);editor.append(fabricForm);
+        fabricForm.onsubmit=event=>{event.preventDefault();return run(async()=>{
+          await api("showroom_save",{id:order.id,version:order.version,operation:"fabric_details",fabric_required:required.checked,colour:colour.value,fabric_code:code.value,fabric_source:source.value});
+          await openOrder(order.id);await refresh();say("Fabric selection saved.");
+        });};
+      }
+      if(order.sales_type){
+        const uploadSection=node("section");uploadSection.append(node("h3","Add order photos"));
+        for(const [kind,label] of [["inspiration","Inspiration"],["fabric","Fabric"],["repair","Repair"]]){
+          if(kind==="fabric"&&!order.fabric_required||kind==="repair"&&order.sales_type!=="repair")continue;
+          const attachmentIds=new WeakMap();
+          const input=field(uploadSection,label+" photos","",null,{type:"file",accept:"image/*",multiple:true});
+          uploadSection.append(button("Upload "+label.toLowerCase()+" photos",()=>run(async()=>{
+            if(!input.files.length){say("Choose at least one photo.");return;}
+            for(const original of Array.from(input.files)){
+              const file=await preparePhoto(original);
+              if(!attachmentIds.has(original))attachmentIds.set(original,crypto.randomUUID());
+              const data=new FormData();data.append("attachment",attachmentIds.get(original));data.append("kind",kind);data.append("photo",file);
+              await api("showroom_upload&"+new URLSearchParams({id:order.id}),data);
+            }
+            await openOrder(order.id);say("Photos uploaded.");
+          })));
+        }
+        editor.append(uploadSection);
+      }
     }
     if(financeEnabled())void showFinance(order);
   }
@@ -753,7 +834,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         const renameForm=node("form");
         const fields=group(renameForm,"Correct customer name");
         const corrected=field(fields,"Customer name","customer_name",order.customer_name,{required:true,minLength:2,maxLength:160,wide:true});
-        const nameNote=node("p","This corrects the saved customer name on all their orders. Their phone number and previously issued receipts do not change.");
+        const nameNote=node("p","This corrects the saved customer name on all their orders. Open Receipts to generate a corrected copy of an already issued receipt. The payment stays unchanged.");
         nameNote.className="showroom-wide";
         fields.append(nameNote);
         const saveName=node("button","Save customer name");saveName.type="submit";renameForm.append(saveName);
@@ -832,7 +913,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     if(locked) customer.prepend(node("p",[order.customer_name,order.customer_phone].filter(Boolean).join(" · ")));
     const permission=field(customer,"Customer agrees to receive receipts and order updates on WhatsApp","customer_updates_consent",Boolean(order.customer_updates_phone),{type:"checkbox",wide:true});
     field(customer,"Platform source","platform_source",order.platform_source,{choices:sources,required:true});
-    if(!salesRole())field(customer,"Served by","showroom_staff_code",order.showroom_staff_code||(!order.id&&staff.showroom_me)||"",{
+    field(customer,"Served by","showroom_staff_code",order.showroom_staff_code|| (order.served_by?"account:"+order.served_by:"") ||(!order.id&&staff.showroom_me)||"",{
       choices:staffOptions,required:!order.id||!order.served_by,
       placeholder:order.served_by_name ? "Keep "+order.served_by_name : "Choose staff"
     });
@@ -867,8 +948,8 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     field(product,"Extras","extras",specs.extras,{maxLength:2000,textarea:true,rows:2,wide:true});
 
     const fabric=group(form,"Fabric procurement");
-    field(salesRole()?product:fabric,"Colour","colour",specs.colour,{maxLength:120});
-    const fabricRequired=field(salesRole()?product:fabric,"Fabric required","fabric_required",order.fabric_required,{type:"checkbox",wide:true});
+    field(fabric,"Colour","colour",specs.colour,{maxLength:120});
+    const fabricRequired=field(fabric,"Fabric required","fabric_required",order.fabric_required,{type:"checkbox",wide:true});
     const fabricFields=[
       field(fabric,"Fabric bought","fabric_bought",order.fabric_bought,{type:"checkbox",wide:true}),
       field(fabric,"Fabric code","fabric_code",order.fabric_code,{maxLength:120}),
@@ -877,7 +958,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
  
     ];
 
-    if(salesRole()){fabric.closest("fieldset").hidden=true;for(const control of fabric.querySelectorAll("input,select,textarea"))control.disabled=true;}
+    if(salesRole()){fabricFields[0].parentElement.hidden=true;fabricFields[0].disabled=true;}
     const pricing=group(form,"Payment");
     const stack=node("div");
     stack.className="showroom-payment-fields showroom-wide";
@@ -966,7 +1047,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
 
 
     const media=group(form,"Photos");
-    if(salesRole())media.closest("fieldset").hidden=true;
+    
     const files=new Map();
     const fabricPhotoGroup=node("section");
     for(const [kind,label] of [["inspiration","Inspiration photos"],["repair","Repair photos"],["fabric","Fabric photos"]]){
@@ -980,7 +1061,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
       for(const attachment of detail.attachments || []){
         if(attachment.kind===kind) previews.append(photo(attachment.id,label));
       }
-      if(!closed && enabled && !salesRole()){
+      if(!closed && enabled){
         const tools=node("div");
         tools.className="showroom-actions";
         const error=node("p");
@@ -1033,8 +1114,8 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     }
     fabricRequired.onchange=()=>{
       for(const input of fabricFields){
-        input.disabled=!fabricRequired.checked || closed || salesRole();
-        input.parentElement.hidden=!fabricRequired.checked;
+        input.disabled=!fabricRequired.checked || closed || (salesRole()&&input===fabricFields[0]);
+        input.parentElement.hidden=!fabricRequired.checked || (salesRole()&&input===fabricFields[0]);
       }
       fabricPhotoGroup.hidden=!fabricRequired.checked && !(detail.attachments || []).some(item=>item.kind==="fabric");
     };
@@ -1071,7 +1152,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
         });
       };
     }
-    if(closed) for(const section of form.querySelectorAll("fieldset")) section.disabled=true;
+    if(closed) for(const section of form.querySelectorAll("fieldset")) if(section!==media.closest("fieldset"))section.disabled=true;
     if(closed&&role()!=="sales"){
       const preferences=node("section");preferences.append(node("h3","Customer WhatsApp updates"));
       const checkbox=field(preferences,"Customer agrees to receive receipts and order updates on WhatsApp","",Boolean(order.customer_updates_phone),{type:"checkbox"});
@@ -1080,7 +1161,7 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
     }
     if(detail.customer_updates?.length){
       const updates=node("details"); updates.append(node("summary","Customer receipts and notifications"));
-      const titles={receipt:"Payment receipt",order:"Order confirmation",production:"Production update",reminder:"Delivery / collection reminder",delivered:"Thank-you and review"};
+      const titles={receipt:"Payment receipt",order:"Order confirmation",production:"Production update",ready:"Ready for delivery / collection",reminder:"Delivery / collection reminder",delivered:"Thank-you and review"};
       const states={queued:"Queued",claimed:"Queued",processing:"Processing",accepted:"Accepted by WhatsApp",issued_only:"PDF issued, WhatsApp not sent",failed:"Needs review",unknown:"Delivery uncertain, do not resend automatically",cancelled:"Cancelled"};
       for(const item of detail.customer_updates)updates.append(node("p",titles[item.kind]+": "+(states[item.state]||item.state)+(item.kind==="reminder"&&item.state==="queued"?" · Scheduled "+nairobi(item.due_at,true):"")));
       editor.append(updates);
@@ -1363,3 +1444,4 @@ export function bindShowroom({api: request,money,showLegacyOrders,isEnabled,fina
   byId("showroom-next").onclick=()=>{page++;refresh();};
   return {refresh,newOrder};
 }
+
