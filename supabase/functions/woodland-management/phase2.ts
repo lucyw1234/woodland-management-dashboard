@@ -106,11 +106,11 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
     if(me.role==="sales")return reply({error:"Manager access required for all receipts"},403);
     const needle=(url.searchParams.get("q")||"").trim().slice(0,160);
     const receipts=await query(`select r.id,r.receipt_number,r.generated_at,p.amount_kes,o.external_order_id,
-      r.phase2_snapshot->>'customer' as customer,j.state as delivery_state
+      r.phase2_snapshot->>'customer' as customer,c.full_name as current_customer,j.state as delivery_state,exists(select 1 from woodland.operations_change_audit a where a.entity_type='order' and a.entity_id=r.order_id and a.operation='receipt_name_corrected' and a.details->>'receipt_id'=r.id::text and a.details->>'new_name'=c.full_name) as corrected_copy
       from woodland.receipts r join woodland.order_payments p on p.id=r.payment_id
-      join woodland.orders o on o.id=r.order_id left join woodland.receipt_delivery_jobs j on j.receipt_id=r.id
+      join woodland.orders o on o.id=r.order_id join woodland.customers c on c.id=o.customer_id left join woodland.receipt_delivery_jobs j on j.receipt_id=r.id
       where r.phase2_snapshot is not null and r.status='issued'
-        and strpos(lower(concat_ws(' ',r.receipt_number,o.external_order_id,r.phase2_snapshot->>'customer')),lower($1))>0
+        and strpos(lower(concat_ws(' ',r.receipt_number,o.external_order_id,r.phase2_snapshot->>'customer',c.full_name)),lower($1))>0
       order by r.generated_at desc,r.id limit 50`,[needle]);
     return reply({receipts});
   }
@@ -128,6 +128,17 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
       where p.order_id=$1 and p.recorded_by is not null order by p.paid_at,p.id`,[id,me.id]);
     return reply({payments:me.role==="sales"?rows.map(({request_reference,receipt_id,...safe})=>safe):rows,can_approve:me.role==="owner",can_verify:Boolean(acceptance) || await manualPaymentVerificationEnabled(base,query),can_issue:issuanceEnabled,can_resend:me.role==="owner",
       can_send:canSend});
+  }
+  if(req.method==="GET" && action==="phase2_corrected_download"){
+    if(isTest || !["owner","manager"].includes(me.role))return reply({error:"Manager access required"},403);
+    const [copy]=await query(`select a.details->>'corrected_pdf' as path from woodland.receipts r
+      join woodland.orders o on o.id=r.order_id join woodland.customers c on c.id=o.customer_id
+      join woodland.operations_change_audit a on a.entity_id=r.order_id and a.entity_type='order' and a.operation='receipt_name_corrected'
+        and a.details->>'receipt_id'=r.id::text and a.details->>'new_name'=c.full_name
+      where r.id=$1 and r.status='issued' order by a.created_at desc limit 1`,[id]);
+    if(!copy?.path || !copy.path.startsWith(id+"/"))return reply({error:"Corrected copy unavailable"},404);
+    const {data,error}=await storage().createSignedUrl(copy.path,90,{download:true});
+    return error?reply({error:"Corrected PDF unavailable"},502):reply({url:data.signedUrl});
   }
   if (req.method==="GET" && action==="phase2_download") {
     const [receipt]=await query(`select document_url from woodland.receipts
@@ -186,6 +197,31 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
         throw error;
       }
     }
+    if(action==="phase2_correct_name"){
+      if(isTest || !["owner","manager"].includes(me.role))return reply({error:"Manager access required"},403);
+      const [r]=await query(`select r.receipt_number,r.document_url,r.phase2_snapshot,r.order_id,c.full_name,c.phone
+        from woodland.receipts r join woodland.orders o on o.id=r.order_id join woodland.customers c on c.id=o.customer_id
+        where r.id=$1 and r.status='issued' and r.document_provider='woodland-private' and r.phase2_snapshot is not null
+        and not exists(select 1 from woodland.receipt_delivery_jobs d where d.receipt_id=r.id and d.state='sending')`,[id]);
+      if(!r || !/^WDL-RCP-[0-9]{6,}$/.test(r.receipt_number))return reply({error:"Official receipt unavailable or currently sending"},409);
+      if(!r.full_name || r.full_name!==data.current_name || r.phase2_snapshot.customer!==data.previous_name || r.full_name===r.phase2_snapshot.customer ||
+        recipientNumber(r.phone)!==recipientNumber(r.phase2_snapshot.phone))return reply({error:"Customer details changed. Refresh the receipt list."},409);
+      const snapshot={...r.phase2_snapshot,customer:r.full_name,correctedName:true};
+      const pdf=await renderPaymentReceipt({...snapshot,receiptNumber:r.receipt_number},logoPng);
+      const path=id+"/"+r.receipt_number+"/corrected-"+crypto.randomUUID()+".pdf";
+      const bucket=storage();
+      const upload=await bucket.upload(path,pdf,{contentType:"application/pdf",upsert:false});
+      if(upload.error)return reply({error:"Could not store corrected PDF"},502);
+      const [saved]=await query(`insert into woodland.operations_change_audit(entity_type,entity_id,operation,staff_id,details)
+        select 'order',r.order_id,'receipt_name_corrected',$6,jsonb_build_object('receipt_id',r.id,'previous_name',$4::text,'new_name',$5::text,'original_pdf',$3::text,'corrected_pdf',$2::text)
+        from woodland.receipts r join woodland.orders o on o.id=r.order_id join woodland.customers c on c.id=o.customer_id
+        where r.id=$1 and r.document_url=$3 and r.phase2_snapshot->>'customer'=$4 and c.full_name=$5 and r.status='issued'
+          and exists(select 1 from woodland.staff_accounts where id=$6 and active and role in ('owner','manager'))
+          and not exists(select 1 from woodland.operations_change_audit a where a.entity_id=r.order_id and a.operation='receipt_name_corrected' and a.details->>'receipt_id'=r.id::text and a.details->>'new_name'=c.full_name)
+        returning entity_id`,[id,path,r.document_url,r.phase2_snapshot.customer,r.full_name,me.id]);
+      if(!saved){await bucket.remove([path]);return reply({error:"Corrected copy already exists or record changed. Refresh the receipt list."},409);}
+      return reply({ok:true,number:r.receipt_number});
+    }
     if (action==="phase2_send") {
       if(me.role==="sales")return reply({error:"Manager authorization required for manual sending"},403);
       if (data.resend===true && me.role!=="owner") return reply({error:"Owner authorization is required to resend"},403);
@@ -237,3 +273,4 @@ export async function phase2(req:Request,url:URL,action:string,me:Staff,query:Qu
     throw error;
   }
 }
+
