@@ -49,7 +49,7 @@ export async function customerUpdateWorker(req:Request,query:Query,reply:Reply,b
     let order=await readOrder();
     if(!order)return await finish("cancelled","order_missing");
     const [test]=await query("select actor_id,recipient,expires_at from woodland.live_receipt_test_orders where order_id=$1",[job.order_id]);
-    if(test && (!["receipt","production","reminder","delivered"].includes(job.kind) || (job.kind==="receipt" && String(test.actor_id)!==String(job.actor_id)) || !String(order.showroom_product).startsWith("TEST - ") || new Date(test.expires_at)<=new Date() || test.recipient!==order.customer_updates_phone || recipientNumber(order.phone)!==test.recipient))return await finish("cancelled","live_test_scope_invalid");
+    if(test && (!["receipt","production","ready","reminder","delivered"].includes(job.kind) || (job.kind==="receipt" && String(test.actor_id)!==String(job.actor_id)) || !String(order.showroom_product).startsWith("TEST - ") || new Date(test.expires_at)<=new Date() || test.recipient!==order.customer_updates_phone || recipientNumber(order.phone)!==test.recipient))return await finish("cancelled","live_test_scope_invalid");
     if(job.kind==="receipt"){
       const [payment]=await query("select id from woodland.order_payments where id=$1 and order_id=$2 and verification_status='verified' and verified_by=$3",[job.payment_id,job.order_id,job.actor_id]);
       if(!payment)return await finish("cancelled","payment_not_confirmed");
@@ -119,6 +119,10 @@ export async function customerUpdateWorker(req:Request,query:Query,reply:Reply,b
     if(job.kind==="production"){
       if(order.sales_type==="deferred"||stage!=="production")return await finish("cancelled","stage_changed");
       message=hello+"Good news! Your Woodland order "+order.external_order_id+" has moved into production.\n\nOur team is working on your furniture and will keep you updated on the next step.";
+    }
+    if(job.kind==="ready"){
+      if(order.sales_type==="deferred"||stage!=="ready")return await finish("cancelled","stage_changed");
+      message=hello+"Good news! Your Woodland order "+order.external_order_id+" is ready "+(order.handover_method==="collection"?"for collection at our showroom.":"for delivery.")+"\n\nOur team will confirm the handover arrangements with you. Thank you for choosing Woodland.";
     }
     if(job.kind==="reminder"){
       if(order.sales_type==="deferred"||!order.confirmed_at||stage==="delivered"||!order.delivery_date||new Date(order.delivery_date).getTime()!==new Date(job.scheduled_for).getTime()||new Date(order.delivery_date)<=new Date()||!["delivery","collection"].includes(order.handover_method))return await finish("cancelled","schedule_changed");
