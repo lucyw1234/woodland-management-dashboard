@@ -223,8 +223,8 @@ function contactActions(role=()=> "") {
 // Compress on the device, before any upload. Keep a quality floor and do not
 // enlarge small images. Order reference photos use the same conservative floor.
 export async function preparePhoto(file, options = {}) {
-  const target = options.targetBytes || 150 * 1024;
-  const ceiling = options.maxBytes || 200 * 1024;
+  const target = options.targetBytes || 120 * 1024;
+  const ceiling = options.maxBytes || 150 * 1024;
   const supported = ["image/jpeg","image/png","image/webp"].includes(file.type);
   if (!file.size || file.size > 40 * 1024 * 1024) throw Error("Choose a photograph under 40 MB.");
   if (supported && file.size <= ceiling) return file;
