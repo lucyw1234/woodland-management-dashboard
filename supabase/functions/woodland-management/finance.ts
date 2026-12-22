@@ -26,19 +26,41 @@ export async function finance(req:Request,u:URL,me:Staff,query:Query,reply:Reply
         const [r]=await query("select woodland_finance.monthly_report($1::uuid,$2::date) report",[me.id,month]);
         return reply({report:r.report});
       }
+      if(action==="finance_report_series"){
+        const month=u.searchParams.get("month");
+        if(!date(month)||!month.endsWith("-01"))return reply({error:"Select a month"},400);
+        const rows=await query("select woodland_finance.monthly_report($1::uuid,m::date) report from generate_series($2::date-interval '5 months',$2::date,interval '1 month') m order by m",[me.id,month]);
+        return reply({months:rows.map(r=>r.report)});
+      }
       // Read options, history and expense ledger only through an owner-gated route.
       const page=Number(u.searchParams.get("page")??"0");
       if(!Number.isSafeInteger(page)||page<0||page>10000)return reply({error:"Invalid page"},400);
       await query("select woodland_finance.assert_owner($1::uuid)",[me.id]);
       if(action==="finance_cost_orders"){
-        const rows=await query(`select o.id, o.external_order_id, o.showroom_product, o.confirmed_at, o.quoted_total_kes, o.ready_made_id,
+        const month=u.searchParams.get("month");
+        if(!date(month)||!month.endsWith("-01"))return reply({error:"Select a month"},400);
+        const rows=await query(`select o.id, o.external_order_id, coalesce(o.showroom_product,p.name) as showroom_product, cst.full_name as customer_name, o.confirmed_at, o.quoted_total_kes, o.ready_made_id,
+          case when o.ready_made_id is not null and (select count(*) from woodland.orders x where x.ready_made_id=o.ready_made_id and x.confirmed_at is not null and x.cancelled_at is null and lower(x.status) not in ('draft','cancelled') and not exists(select 1 from woodland.live_receipt_test_orders t where t.order_id=x.id))>1 then true else false end as ambiguous_stock_link,
           c.amount_kes as production_cost_kes,c.recorded_at as cost_recorded_at
-          from woodland.orders o left join lateral(select amount_kes,recorded_at from woodland_finance.cost_revisions r
+          from woodland.orders o left join woodland.customers cst on cst.id=o.customer_id left join woodland.products p on p.id=o.product_id left join lateral(select amount_kes,recorded_at from woodland_finance.cost_revisions r
           where (o.ready_made_id is null and r.order_id=o.id) or (o.ready_made_id is not null and r.ready_made_id=o.ready_made_id)
           order by revision_id desc limit 1)c on true where o.confirmed_at is not null and o.cancelled_at is null and lower(o.status) not in ('draft','cancelled')
           and not exists(select 1 from woodland.live_receipt_test_orders t where t.order_id=o.id)
-          order by o.confirmed_at desc,o.id limit 51 offset $1`,[page*50]);
+          and o.confirmed_at>=($1::date::timestamp at time zone 'Africa/Nairobi') and o.confirmed_at<(($1::date+interval '1 month') at time zone 'Africa/Nairobi')
+          order by o.confirmed_at desc,o.id limit 51 offset $2`,[month,page*50]);
         return reply({orders:rows.slice(0,50),more:rows.length>50});
+      }
+      if(action==="finance_payments"){
+        const month=u.searchParams.get("month");
+        if(!date(month)||!month.endsWith("-01"))return reply({error:"Select a month"},400);
+        const rows=await query(`select p.id,o.external_order_id,c.full_name as customer_name,p.amount_kes,p.payment_method,coalesce(p.paid_at,p.payment_date) as paid_at,
+          case when o.confirmed_at is null or o.cancelled_at is not null or lower(o.status) in ('draft','cancelled') then 'excluded'
+          when p.id=o.initial_payment_id then 'initial' when o.initial_payment_id is not null then 'subsequent' else 'unclassified' end as classification
+          from woodland.order_payments p join woodland.orders o on o.id=p.order_id left join woodland.customers c on c.id=o.customer_id
+          where p.verification_status='verified' and not exists(select 1 from woodland.live_receipt_test_orders t where t.order_id=o.id)
+          and coalesce(p.paid_at,p.payment_date)>=($1::date::timestamp at time zone 'Africa/Nairobi') and coalesce(p.paid_at,p.payment_date)<(($1::date+interval '1 month') at time zone 'Africa/Nairobi')
+          order by coalesce(p.paid_at,p.payment_date) desc,p.id limit 51 offset $2`,[month,page*50]);
+        return reply({payments:rows.slice(0,50),more:rows.length>50});
       }
       if(action==="finance_cost_stock"){
         const rows=await query(`select s.id,s.item_code,s.name,s.status,s.selling_price_kes,c.amount_kes as production_cost_kes,c.recorded_at as cost_recorded_at
@@ -98,3 +120,4 @@ export async function finance(req:Request,u:URL,me:Staff,query:Query,reply:Reply
     return reply({error:"Finance operation unavailable; retry or contact support"},503);
   }
 }
+

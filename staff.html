@@ -10,7 +10,7 @@
     <link rel="manifest" href="/woodland.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/woodland-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/woodland-apple-180.png" />
-    <link rel="stylesheet" href="staff.css?v=20261215-payment-delivery" />
+    <link rel="stylesheet" href="staff.css?v=20261222-finance" />
   </head>
   <body>
     <main>
@@ -192,6 +192,7 @@
               ><span>Orders</span></button
             ><button type="button" data-tab="customers_leads"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Customers & Leads</span></button
             ><button type="button" data-tab="payments_receipts"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Payments & Receipts</span></button
+            ><button type="button" data-tab="finances" id="finance-nav" hidden aria-hidden="true"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Finances</span></button
             ><button type="button" data-tab="production"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Production</span></button
             ><button type="button" data-tab="fundi_management"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Fundi Management</span></button
             ><button type="button" data-tab="deliveries"><span class="ops-nav-symbol" aria-hidden="true">•</span><span>Deliveries</span></button
@@ -785,6 +786,33 @@
               </section>
               <div class="ops-results" id="payments_receipts-list" aria-live="polite"><p class="muted">Select this section to load records.</p></div>
             </section>
+            <section class="panel tab hide finance-panel" id="finances" aria-labelledby="finance-title">
+              <header class="finance-header">
+                <div><h2 id="finance-title">Finances</h2><p class="muted">Woodland financial management</p></div>
+                <div class="finance-controls">
+                  <label for="finance-month">Reporting month<input type="month" id="finance-month" required /></label>
+                  <button type="button" id="finance-refresh">Refresh</button>
+                </div>
+              </header>
+              <div class="finance-tabs" role="group" aria-label="Finance sections">
+                <button type="button" data-finance-tab="overview" aria-pressed="true">Overview</button>
+                <button type="button" data-finance-tab="sales" aria-pressed="false">Sales</button>
+                <button type="button" data-finance-tab="payments" aria-pressed="false">Payments</button>
+                <button type="button" data-finance-tab="expenses" aria-pressed="false">Expenses</button>
+                <button type="button" data-finance-tab="stock" aria-pressed="false">Stock investment</button>
+                <button type="button" data-finance-tab="reports" aria-pressed="false">Reports</button>
+              </div>
+              <p id="finance-status" role="status" class="finance-status" aria-live="polite"></p>
+              <div id="finance-results" aria-live="polite"></div>
+              <dialog id="finance-dialog" aria-labelledby="finance-dialog-title">
+                <form id="finance-dialog-form">
+                  <div class="finance-dialog-header"><h3 id="finance-dialog-title"></h3><button type="button" id="finance-dialog-close">Close</button></div>
+                  <div id="finance-dialog-body"></div>
+                  <p id="finance-dialog-status" role="alert" class="finance-status"></p>
+                  <div id="finance-dialog-actions"></div>
+                </form>
+              </dialog>
+            </section>
             <section class="panel tab hide" id="production">
               <div class="ops-section-head"><h2>Production</h2><span class="ops-section-label">Supabase live view</span></div>
               <p class="muted">Order-linked production steps currently stored in Supabase. Workflow editing will follow agreed production transitions and staff permissions.</p>
@@ -852,7 +880,8 @@
       </form>
     </dialog>
     <script defer src="/woodland-install.js?v=20261212-pwa"></script>
-    <script type="module" src="staff.js?v=20261219-photo-120kb"></script>
+    <script type="module" src="staff.js?v=20261222-finance"></script>
   </body>
 </html>
+
 

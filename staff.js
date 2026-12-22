@@ -1,3 +1,4 @@
+import { bindFinance } from "./finance.js?v=20261222-finance";
 import { bindShowroom, preparePhoto } from "./showroom.js?v=20261219-photo-120kb";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 const config = {
@@ -8,16 +9,21 @@ const config = {
   $ = (id) => document.getElementById(id);
 let current = null,
   staffRole = "",
+  financeFoundationEnabled = false,
   showroomOrdersEnabled = false,
   phase2FinanceEnabled = false,
   showroomManualPaymentsEnabled = false,
   editingProductId = null;
 let sessionRefresh;
 let authEpoch=0;
+let activeStaffUserId=null;
 function showSignIn(message) {
   authEpoch++;
   current=null;
   staffRole="";
+  financeFoundationEnabled=false;
+  activeStaffUserId=null;
+  financeUI.reset();
   document.body.classList.remove("sales-profile");
   showroomOrdersEnabled=false;
   phase2FinanceEnabled=false;
@@ -44,6 +50,10 @@ async function requestSession(rejectedToken) {
       throw Error("Could not refresh your session. Check your connection and retry.");
     }
     session=epoch===authEpoch ? refreshed.data.session : null;
+  }
+  if(session && activeStaffUserId && session.user?.id!==activeStaffUserId){
+    showSignIn("The staff account changed. Sign in again to continue.");
+    throw Error("The staff account changed. Sign in again to continue.");
   }
   if(session) return session;
   const message="Your session ended. Sign in again to continue.";
@@ -82,7 +92,7 @@ async function api(action, data) {
     }
   }
   const j = await r.json();
-  if (!r.ok) throw Error(j.error || "Request failed");
+  if (!r.ok) { const error=Error(j.error || "Request failed"); error.status=r.status; throw error; }
   return j;
 }
 async function uploadPhoto(productId, file) {
@@ -282,6 +292,7 @@ async function refresh() {
       data: { session },
     } = await sb.auth.getSession();
     if (epoch!==authEpoch || !session || !$("recovery-panel").classList.contains("hide")) return;
+    activeStaffUserId=session.user?.id||null;
     staffRole = data.role || "";
     showroomOrdersEnabled = data.showroom_orders_enabled === true;
     phase2FinanceEnabled = data.phase2_finance_enabled === true;
@@ -301,6 +312,9 @@ async function refresh() {
     $("login").classList.add("hide");
     $("app").classList.remove("hide");
     applySalesProfile(data);
+    financeFoundationEnabled=staffRole==="owner" && data.finance_foundation_enabled===true;
+    financeUI.setAccess(financeFoundationEnabled);
+    if(!financeFoundationEnabled && !$("finances").classList.contains("hide"))selectTab("overview");
     if(staffRole==="sales"){
       await Promise.all([loadSection(showProducts,"productlist","Unable to load the design catalogue."),loadSection(showReadyMades,"ready-list","Unable to load the showroom catalogue.")]);
       if(!$("orders").classList.contains("hide"))await showroom.refresh();
@@ -1805,6 +1819,8 @@ $("phase2-receipt-search").onsubmit=event=>{event.preventDefault();void searchIs
 
 function selectTab(tab) {
   if(staffRole==="sales"&&!salesTabs.has(tab))return;
+  if(tab==="finances" && (staffRole!=="owner"||!financeFoundationEnabled))return;
+  if(tab!=="finances")financeUI.leave();
   for (const button of document.querySelectorAll("nav button")) {
     const active = button.dataset.tab === tab;
     button.classList.toggle("on", active);
@@ -1815,6 +1831,7 @@ function selectTab(tab) {
     panel.classList.toggle("hide", panel.id !== tab);
   $("status").textContent = "";
   if (tab === "orders") void showroom.refresh();
+  if (tab === "finances") void financeUI.open();
   if (tab === "ready_mades" && staffRole==="sales")void showReadyMades();
   if (tab === "settings" && staffRole==="owner")void loadSalesProfiles();
   if (tab === "payments_receipts") {
@@ -1828,6 +1845,7 @@ function selectTab(tab) {
   window.scrollTo(0, 0);
 }
 
+const financeUI=bindFinance({api,canAccess:()=>staffRole==="owner"&&financeFoundationEnabled});
 for (const button of document.querySelectorAll("nav button"))
   button.onclick = () => selectTab(button.dataset.tab);
 const showroom = bindShowroom({ api, money, showLegacyOrders, isEnabled: () => showroomOrdersEnabled, financeEnabled: () => showroomManualPaymentsEnabled, role:()=>staffRole });
@@ -1890,6 +1908,7 @@ if (hash.has("error") || query.has("error")) {
 if (hash.get("type") === "recovery")
   $("recovery-panel").classList.remove("hide");
 sb.auth.onAuthStateChange((event,session) => {
+  if(session && activeStaffUserId && session.user?.id!==activeStaffUserId)showSignIn("Staff account changed. Checking access.");
   if (event==="SIGNED_OUT" && $("recovery-panel").classList.contains("hide")) {
     showSignIn("Sign in again to continue.");
   }
@@ -1901,6 +1920,8 @@ sb.auth.onAuthStateChange((event,session) => {
     },0);
   }
   if (event === "PASSWORD_RECOVERY") {
+    financeFoundationEnabled=false;
+    financeUI.reset();
     $("app").classList.add("hide");
     $("login").classList.remove("hide");
     $("recovery-panel").classList.remove("hide");
@@ -2077,4 +2098,5 @@ $("addproduct").onsubmit = async (event) => {
     renderPendingProductPhotos();
   }
 };
+
 
