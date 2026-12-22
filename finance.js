@@ -49,7 +49,7 @@ export function bindFinance({api,canAccess}){
   async function open(){if(!canAccess()){reset();return;}active=true;month.max=nairobiDate().slice(0,7);if(!month.value||month.value>month.max)month.value=month.max;setTab(tab);}
   function validMonth(){return /^\d{4}-\d{2}$/.test(month.value)&&month.value<=month.max;}
   function path(action,params={}){return action+"&"+new URLSearchParams(params).toString();}
-  function monthNote(r){return !r.historical_import_complete?note("Historical Excel records are not imported yet. These figures cover current Woodland records only.",true):null;}
+  function monthNote(r){return !r.historical_import_complete?note("These figures cover live Woodland records only. Historical Excel figures are separate in Reports and still need reconciliation.",true):null;}
   function expenseDetail(r){return r.expense_completeness_confirmed?"Expenses confirmed":r.expense_count===0?"No expenses entered yet":"Expense records not yet confirmed complete";}
   function salesMetric(r){return metric("Booked furniture sales",r.order_count?Number(r.booked_sales_kes):"No records",r.order_count+" confirmed orders",true);}
   function profitMetric(r){return metric("Gross profit",r.order_count?numeric(r.booked_gross_profit_kes):null,r.missing_order_cost_count?r.missing_order_cost_count+" orders missing costs":"Booked sales less production costs");}
@@ -92,13 +92,25 @@ export function bindFinance({api,canAccess}){
     root.append(div("finance-grid",metric("Unsold stock value",Number(r.current_known_stock_selling_kes),r.current_unsold_items+" available or reserved items",true),metric("Known stock investment",r.current_missing_stock_cost_count===r.current_unsold_items?null:Number(r.current_known_stock_cost_kes),r.current_missing_stock_cost_count+" missing costs"),metric("Expected stock profit",r.current_unsold_items?numeric(r.current_stock_expected_profit_kes):null,"Current unsold stock only")));
     root.append(block("Ready-made furniture",[table(["Item","Status",moneyHead("Selling price"),moneyHead("Production cost"),moneyHead("Potential margin"),"Action"],d.stock.map(s=>[div("",el("strong",s.name),info(s.item_code||"No item code")),statusTag(s.status, s.status==="Available"?"good":""),numericCell(s.selling_price_kes),numericCell(s.production_cost_kes),numericCell(profitValue(s,s.selling_price_kes)),div("finance-row-actions",button(unknown(s.production_cost_kes)?"Enter cost":"Edit cost",()=>editCost("stock",s.id,s.name,s.production_cost_kes)),button("History",()=>history("stock",s.id)))])),pager(d,t)]));
   }
+  function archiveReports(rows){
+    if(!Array.isArray(rows)||!rows.length)return;
+    root.append(block("Historical Excel records (not reconciled)",[
+      note("These are original workbook figures grouped by its recorded month, not verified sales, payment dates or current balances. Do not add them to live figures. Blank amounts and inconsistent dates are unresolved.",true),
+      table(["Workbook month","Sales rows",moneyHead("Source sales"),moneyHead("Source production cost"),moneyHead("Source cash"),moneyHead("Source balance"),moneyHead("Source expenses"),"Rows to review"],rows.map(r=>[
+        r.month?monthLabel(r.month):"Month not recorded",String(r.sales_rows),numericCell(r.source_sales_kes),numericCell(r.source_cost_kes),numericCell(r.source_cash_kes),numericCell(r.source_balance_kes),numericCell(r.source_expense_kes),
+        div("",info(String(r.flagged_sales_rows)+" sales / "+String(r.flagged_expense_rows)+" expenses"),info(String(r.payment_conflicts)+" payment conflicts"))
+      ])),
+      el("p","Historical stock remains archived separately. No historical receipt was generated and no inventory was added.", "muted")
+    ]));
+  }
   function reports(d){
-    root.append(note("Six-month management report. Older Excel records are not imported. Months without records are not evidence of zero business activity. Gross profit is based on booked sales, not formal recognised revenue or cash flow.",true));
+    root.append(note("Six-month live management report. Historical Excel figures are shown separately below. Months without records are not evidence of zero business activity. Gross profit is based on booked sales, not formal recognised revenue or cash flow.",true));
     const max=Math.max(1,...d.months.flatMap(m=>[Number(m.booked_sales_kes)||0,Number(m.received_kes)||0]));
     const chart=div("finance-chart");
     for(const m of d.months){const a=el("span"),b=el("span");a.style.width=Math.max(0,Number(m.booked_sales_kes)/max*100)+"%";b.style.width=Math.max(0,Number(m.received_kes)/max*100)+"%";chart.append(div("finance-chart-row",el("strong",monthLabel(m.month)),div("finance-chart-tracks",div("finance-chart-track",a),div("finance-chart-track secondary",b)),div("finance-chart-labels",el("span",m.order_count?cash(m.booked_sales_kes):"No records"),el("span",m.payment_count?cash(m.received_kes):"No records"))));}
     root.append(block("Sales and collections by month",[div("finance-legend",el("span","Booked sales"),el("span","Payments received")),chart]));
     root.append(block("Monthly summary",[table(["Month",moneyHead("Booked sales"),moneyHead("Payments received"),moneyHead("Known costs"),moneyHead("Gross profit"),moneyHead("Recorded expenses"),moneyHead("Profit after expenses*")],d.months.map(m=>[monthLabel(m.month),numericCell(m.order_count?m.booked_sales_kes:null),numericCell(m.payment_count?m.received_kes:null),numericCell(m.order_count>m.missing_order_cost_count?m.known_order_cost_kes:null),numericCell(m.order_count?m.booked_gross_profit_kes:null),numericCell(m.expense_count?m.recorded_expenses_kes:null),numericCell(m.order_count&&m.expense_count?m.profit_after_recorded_expenses_kes:null)])),el("p","* Estimate from recorded expenses only; no cash-outflow or refund accounting yet.","muted")]));
+    archiveReports(d.archive_months);
   }
   async function load(){
     if(!available())return;

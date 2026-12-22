@@ -30,7 +30,24 @@ export async function finance(req:Request,u:URL,me:Staff,query:Query,reply:Reply
         const month=u.searchParams.get("month");
         if(!date(month)||!month.endsWith("-01"))return reply({error:"Select a month"},400);
         const rows=await query("select woodland_finance.monthly_report($1::uuid,m::date) report from generate_series($2::date-interval '5 months',$2::date,interval '1 month') m order by m",[me.id,month]);
-        return reply({months:rows.map(r=>r.report)});
+        // Source workbook figures are deliberately separate from verified live sales.
+        const archive=await query(`with latest as (
+          select source_digest from woodland_finance.historical_import_batches order by imported_at desc,source_digest desc limit 1
+        )
+        select source_month::text as month,
+          count(*) filter(where source_sheet='sales')::int sales_rows,
+          count(*) filter(where source_sheet='sales' and cardinality(flags)>0)::int flagged_sales_rows,
+          count(*) filter(where source_sheet='sales' and 'paid_status_conflict'=any(flags))::int payment_conflicts,
+          sum((payload->>'price')::numeric) filter(where source_sheet='sales') source_sales_kes,
+          sum((payload->>'cost')::numeric) filter(where source_sheet='sales') source_cost_kes,
+          sum((payload->>'cash')::numeric) filter(where source_sheet='sales') source_cash_kes,
+          sum((payload->>'balance')::numeric) filter(where source_sheet='sales') source_balance_kes,
+          count(*) filter(where source_sheet='expenses')::int expense_rows,
+          count(*) filter(where source_sheet='expenses' and cardinality(flags)>0)::int flagged_expense_rows,
+          sum((payload->>'amount')::numeric) filter(where source_sheet='expenses') source_expense_kes
+        from woodland_finance.historical_source_rows join latest using(source_digest)
+        where source_sheet in ('sales','expenses') group by source_month order by source_month nulls last`,[]);
+        return reply({months:rows.map(r=>r.report),archive_months:archive});
       }
       // Read options, history and expense ledger only through an owner-gated route.
       const page=Number(u.searchParams.get("page")??"0");
