@@ -1,0 +1,100 @@
+import type { Query, Reply, Staff } from "./showroom.ts";
+
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function id(v:unknown): v is string { return typeof v==="string" && uuid.test(v); }
+function date(v:unknown): v is string {
+  if(typeof v!=="string" || !/^\d{4}-\d{2}-\d{2}$/.test(v))return false;
+  const d=new Date(v+"T00:00:00Z");
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0,10)===v;
+}
+function amount(v:unknown): string|null {
+  if(typeof v!=="string"&&typeof v!=="number")return null;
+  const s=String(v);
+  return /^\d{1,12}(\.\d{1,2})?$/.test(s)?s:null;
+}
+function text(v:unknown,max:number): v is string { return typeof v==="string"&&v.trim().length>0&&v.trim().length<=max; }
+
+export async function finance(req:Request,u:URL,me:Staff,query:Query,reply:Reply,enabled:boolean):Promise<Response> {
+  if(me.role!=="owner")return reply({error:"Finance owner access required"},403);
+  if(!enabled)return reply({error:"Finance foundation is not enabled"},503);
+  const action=u.searchParams.get("action");
+  try {
+    if(req.method==="GET"){
+      if(action==="finance_monthly"){
+        const month=u.searchParams.get("month");
+        if(!date(month)||!month.endsWith("-01"))return reply({error:"Select a month (YYYY-MM-01)"},400);
+        const [r]=await query("select woodland_finance.monthly_report($1::uuid,$2::date) report",[me.id,month]);
+        return reply({report:r.report});
+      }
+      // Read options, history and expense ledger only through an owner-gated route.
+      const page=Number(u.searchParams.get("page")??"0");
+      if(!Number.isSafeInteger(page)||page<0||page>10000)return reply({error:"Invalid page"},400);
+      await query("select woodland_finance.assert_owner($1::uuid)",[me.id]);
+      if(action==="finance_cost_orders"){
+        const rows=await query(`select o.id, o.external_order_id, o.showroom_product, o.confirmed_at, o.quoted_total_kes, o.ready_made_id,
+          c.amount_kes as production_cost_kes,c.recorded_at as cost_recorded_at
+          from woodland.orders o left join lateral(select amount_kes,recorded_at from woodland_finance.cost_revisions r
+          where (o.ready_made_id is null and r.order_id=o.id) or (o.ready_made_id is not null and r.ready_made_id=o.ready_made_id)
+          order by revision_id desc limit 1)c on true where o.confirmed_at is not null and o.cancelled_at is null and lower(o.status) not in ('draft','cancelled')
+          and not exists(select 1 from woodland.live_receipt_test_orders t where t.order_id=o.id)
+          order by o.confirmed_at desc,o.id limit 51 offset $1`,[page*50]);
+        return reply({orders:rows.slice(0,50),more:rows.length>50});
+      }
+      if(action==="finance_cost_stock"){
+        const rows=await query(`select s.id,s.item_code,s.name,s.status,s.selling_price_kes,c.amount_kes as production_cost_kes,c.recorded_at as cost_recorded_at
+          from woodland.ready_mades s left join lateral(select amount_kes,recorded_at from woodland_finance.cost_revisions where ready_made_id=s.id order by revision_id desc limit 1)c on true
+          where s.source is distinct from 'dashboard_pilot_test' order by s.created_at desc,s.id limit 51 offset $1`,[page*50]);
+        return reply({stock:rows.slice(0,50),more:rows.length>50});
+      }
+      if(action==="finance_expenses"){
+        const month=u.searchParams.get("month");
+        if(!date(month)||!month.endsWith("-01"))return reply({error:"Select a month"},400);
+        const rows=await query(`select e.id,e.expense_date,e.category,e.description,e.amount_kes,e.payment_method,e.reference,e.recorded_at,
+          v.voided_at,v.reason as void_reason from woodland_finance.expenses e left join woodland_finance.expense_voids v on v.expense_id=e.id
+          where e.expense_date >= $1::date and e.expense_date < ($1::date+interval '1 month')
+          order by e.expense_date desc,e.id limit 51 offset $2`,[month,page*50]);
+        return reply({expenses:rows.slice(0,50),more:rows.length>50});
+      }
+      if(action==="finance_cost_history"){
+        const target=u.searchParams.get("target"),kind=u.searchParams.get("kind");
+        if(!id(target)||!["order","stock"].includes(kind??""))return reply({error:"Select a cost target"},400);
+        const rows=await query(`select revision_id,amount_kes,note,recorded_at from woodland_finance.cost_revisions
+          where ${kind==="order"?"order_id":"ready_made_id"}=$1::uuid order by revision_id desc limit 51 offset $2`,[target,page*50]);
+        return reply({history:rows.slice(0,50),more:rows.length>50});
+      }
+      return reply({error:"Unknown finance action"},404);
+    }
+    if(req.method!=="POST")return reply({error:"Method not allowed"},405);
+    let b;
+    try{b=await req.json();}catch{return reply({error:"Invalid JSON"},400);}
+    if(!b||typeof b!=="object"||Array.isArray(b))return reply({error:"Invalid request"},400);
+    if(action==="finance_save_cost"){
+      const value=amount(b.amount_kes);
+      if(!id(b.request_id)||!(id(b.order_id)&&b.ready_made_id==null||id(b.ready_made_id)&&b.order_id==null)||value===null||!text(b.note,1000))return reply({error:"Invalid cost details"},400);
+      const [r]=await query("select woodland_finance.save_cost($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::numeric,$6) revision_id",
+        [me.id,b.request_id,b.order_id??null,b.ready_made_id??null,value,b.note]);
+      return reply(r);
+    }
+    if(action==="finance_record_expense"){
+      const value=amount(b.amount_kes);
+      if(!id(b.request_id)||!date(b.expense_date)||!text(b.category,100)||!text(b.description,1000)||value===null||Number(value)<=0||
+        !["cash","mpesa","bank","other"].includes(b.payment_method)||(b.reference!=null&&(typeof b.reference!=="string"||b.reference.length>200)))return reply({error:"Invalid expense details"},400);
+      const [r]=await query("select woodland_finance.record_expense($1::uuid,$2::uuid,$3::date,$4,$5,$6::numeric,$7,$8) id",
+        [me.id,b.request_id,b.expense_date,b.category,b.description,value,b.payment_method,b.reference??null]);
+      return reply(r);
+    }
+    if(action==="finance_void_expense"){
+      if(!id(b.expense_id)||!text(b.reason,1000))return reply({error:"Select an expense and correction reason"},400);
+      const [r]=await query("select woodland_finance.void_expense($1::uuid,$2::uuid,$3) id",[me.id,b.expense_id,b.reason]);
+      return reply(r);
+    }
+    return reply({error:"Unknown finance action"},404);
+  }catch(e){
+    const code=(e as {code?:string})?.code;
+    if(code==="42501")return reply({error:"Finance owner access required"},403);
+    if(code==="22023"||code==="22003"||code==="23514")return reply({error:"Invalid finance details; check the selected record and values"},400);
+    if(code==="23505")return reply({error:"This request conflicts with a previously saved record"},409);
+    // Do not leak SQL, staff IDs, customer data or connection details.
+    return reply({error:"Finance operation unavailable; retry or contact support"},503);
+  }
+}

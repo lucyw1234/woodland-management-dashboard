@@ -2,6 +2,7 @@ import { salesMayUse, scrubContact } from "./sales-access.ts";
 import { acceptanceQuery, phase2, phase2FinanceEnabled, manualPaymentsEnabled, receiptDeliveryUpdate } from "./phase2.ts";
 import { customerUpdateWorker, customerUpdateResult } from "./customer-updates.ts";
 import { showroom } from "./showroom.ts";
+import { finance } from "./finance.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 import postgres from "npm:postgres@3.4.7";
 const BASE=Deno.env.get("SUPABASE_URL")||"";
@@ -85,6 +86,7 @@ Deno.serve(async(req)=>{
     }
     if(!staff.length)return reply({error:"Account not authorised for Woodland staff access"},403);
     const me=staff[0];
+    if(action?.startsWith("finance_"))return await finance(req,u,me,query,reply,Deno.env.get("WOODLAND_FINANCE_FOUNDATION_ENABLED")==="true");
     if(me.role==="sales"&&!salesMayUse(req.method,action))return reply({error:"This action requires manager or owner access"},403);
     if(action==="sales_profiles"){
       if(me.role!=="owner")return reply({error:"Owner access required"},403);
@@ -654,3 +656,4 @@ Deno.serve(async(req)=>{
     return reply({error:"Unknown operation"},404);
   }catch(e){console.error("Woodland dashboard API error:",String(e));return reply({error:"Request could not be completed"},500)}
 });
+
