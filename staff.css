@@ -1077,6 +1077,7 @@ label {
 .finance-metric strong {font-size:clamp(1.13rem,2.25vw,1.72rem);font-weight:700;letter-spacing:-.04em;line-height:1.2;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .finance-metric strong.unknown {font-size:1rem;font-weight:600;color:var(--muted);letter-spacing:0}
 .finance-metric small {color:var(--muted);font-size:.76rem}
+.finance-metric.emphasis strong.unknown {color:#fff}
 .finance-block {border:1px solid var(--border);border-radius:14px;background:#fffdfa;padding:16px;margin-bottom:16px;min-width:0}
 .finance-block h3 {font-family:var(--serif);color:var(--forest);font-size:1.2rem;margin-bottom:10px}
 .finance-section-head {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:12px}
