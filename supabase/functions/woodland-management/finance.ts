@@ -116,6 +116,8 @@ export async function finance(req:Request,u:URL,me:Staff,query:Query,reply:Reply
     }
     if(action==="finance_record_expense"){
       const value=amount(b.amount_kes);
+      // Overheads only: materials and labour for an order or stock item go in its production cost, so they are never subtracted twice.
+      if(!["Rent","Salaries and wages","Electricity","Water","Internet and airtime","Taxes and licences","Marketing","Repairs and maintenance","Equipment purchases","Showroom improvements","Transport","Other"].includes(b.category))return reply({error:"Choose an overhead expense category. Materials and labour for a specific order or stock item belong in its production cost, not in expenses."},400);
       if(!id(b.request_id)||!date(b.expense_date)||!text(b.category,100)||!text(b.description,1000)||value===null||Number(value)<=0||
         !["cash","mpesa","bank","other"].includes(b.payment_method)||(b.reference!=null&&(typeof b.reference!=="string"||b.reference.length>200)))return reply({error:"Invalid expense details"},400);
       const [r]=await query("select woodland_finance.record_expense($1::uuid,$2::uuid,$3::date,$4,$5,$6::numeric,$7,$8) id",

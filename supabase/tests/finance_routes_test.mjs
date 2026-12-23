@@ -23,6 +23,7 @@ assert.equal((await call("finance_save_cost",{method:"POST",payload:{request_id:
 assert.equal((await call("finance_save_cost",{method:"POST",payload:{request_id:key,order_id:key,amount_kes:"100.25",note:"x",actor_id:key}})).status,200);
 assert.deepEqual(calls.at(-1).p,[owner.id,key,key,null,"100.25","x"]);
 assert.equal((await call("finance_record_expense",{method:"POST",payload:{request_id:key,expense_date:"2026-01-01",category:"Rent",description:"x",amount_kes:0,payment_method:"cash"}})).status,400);
+assert.equal((await call("finance_record_expense",{method:"POST",payload:{request_id:key,expense_date:"2026-01-01",category:"Materials",description:"Timber for order",amount_kes:"200",payment_method:"cash"}})).status,400,"order materials must not be recorded as an expense");
 assert.equal((await call("finance_record_expense",{method:"POST",payload:{request_id:key,expense_date:"2026-01-01",category:"Rent",description:"x",amount_kes:"200",payment_method:"cash"}})).status,200);
 assert.equal(calls.at(-1).p[0],owner.id);
 assert.equal((await call("finance_void_expense",{method:"POST",payload:{expense_id:key,reason:"correction"}})).status,200);

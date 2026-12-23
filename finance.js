@@ -150,10 +150,11 @@ export function bindFinance({api,canAccess}){
     };
   }
   function editCost(kind,id,name,old){openDialog("Production cost",[
-    el("p",name,"muted"),field("Cost (KES)","amount","number",{min:"0",step:"0.01",value:old??"",max:"999999999999.99"}),field("Details / reason for this entry","note","textarea",{maxLength:1000,placeholder:"e.g. Fabric, timber and labour"})
+    el("p",name,"muted"),note("Include every material and labour cost for this item here, and do not record the same purchases again as business expenses."),field("Cost (KES)","amount","number",{min:"0",step:"0.01",value:old??"",max:"999999999999.99"}),field("Details / reason for this entry","note","textarea",{maxLength:1000,placeholder:"e.g. Fabric, timber and labour"})
   ],"finance_save_cost",(f,key)=>({request_id:key,[kind==="stock"?"ready_made_id":"order_id"]:id,amount_kes:f.amount,note:f.note}),"Save cost");}
   function editExpense(){const categories=["Rent","Salaries and wages","Electricity","Water","Internet and airtime","Taxes and licences","Marketing","Repairs and maintenance","Equipment purchases","Showroom improvements","Transport","Other"];
     openDialog("Record business expense",[
+      note("Expenses are business running costs such as rent, wages, utilities and marketing. Timber, fabric, foam and carpenter or upholstery labour for a specific order or stock item belong in that item's production cost instead, so they are not counted twice."),
       field("Expense date","expense_date","date",{value:month.value===nairobiDate().slice(0,7)?nairobiDate():month.value+"-01",max:nairobiDate()}),
       field("Category","category","select",{value:"",choices:[["","Choose category"],...categories.map(c=>[c,c])]}),
       field("Description","description","textarea",{maxLength:1000}),field("Amount (KES)","amount","number",{min:".01",max:"999999999999.99",step:".01"}),
