@@ -1133,3 +1133,10 @@ label {
  .finance-chart-row {grid-template-columns:56px 1fr minmax(85px,auto);gap:5px;font-size:.73rem}
 }
 @media(max-width:350px) {.finance-grid{grid-template-columns:1fr}}
+
+/* New version notice (woodland-update.js) */
+#woodland-update{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:1000;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:center;max-width:min(560px,calc(100vw - 24px));padding:12px 16px;border-radius:14px;background:var(--sidebar);color:#fff;box-shadow:0 10px 30px rgba(41,33,31,.28);font-size:15px}
+#woodland-update[hidden]{display:none}
+#woodland-update button{border:0;border-radius:10px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer;background:var(--gold);color:var(--ink)}
+#woodland-update button.woodland-update-later{background:transparent;color:#fff;text-decoration:underline;padding:8px 6px}
+#woodland-update button:focus-visible{outline:3px solid #fff;outline-offset:2px}

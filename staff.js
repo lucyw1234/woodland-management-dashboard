@@ -1,5 +1,6 @@
 import { bindFinance } from "./finance.js?v=20261223-manager-access";
 import { bindShowroom, preparePhoto } from "./showroom.js?v=20261219-photo-120kb";
+import { watchForUpdates } from "./woodland-update.js?v=20261223-update-notice";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 const config = {
     url: "https://xwhxvzlsawfktnezogng.supabase.co",
@@ -2097,4 +2098,5 @@ $("addproduct").onsubmit = async (event) => {
   }
 };
 
-
+// Tell people when a newer dashboard is published; never reloads by itself.
+watchForUpdates({ currentVersion: new URL(import.meta.url).searchParams.get("v") });
