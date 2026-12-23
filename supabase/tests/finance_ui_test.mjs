@@ -49,7 +49,7 @@ try{
  const context=await browser.newContext({viewport:{width:1366,height:900},serviceWorkers:"block"});const page=await context.newPage();await setup(page);
  await page.goto(origin+"/staff.html");await page.locator("#finance-nav").waitFor({state:"visible"});
  await page.locator("#finance-nav").click();await page.getByText("KES 80,000",{exact:true}).waitFor();
- assert(await page.getByText("Historical Excel records are not imported yet.",{exact:false}).isVisible());
+ assert(await page.getByText("These figures cover live Woodland records only.",{exact:false}).isVisible());
  if(process.env.FINANCE_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.FINANCE_SCREENSHOT_DIR,"woodland-finance-overview.png"),fullPage:true});
  await page.locator('[data-finance-tab="sales"]').click();await page.getByText("TEST-001",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Enter cost",exact:true}).click();await page.locator('#finance-dialog input[name="amount"]').fill("32000");await page.locator('#finance-dialog textarea[name="note"]').fill("Fixture cost");await page.getByRole("button",{name:"Save cost",exact:true}).click();
