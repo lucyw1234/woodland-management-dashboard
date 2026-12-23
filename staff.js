@@ -1,4 +1,4 @@
-import { bindFinance } from "./finance.js?v=20261223-manager-access";
+import { bindFinance } from "./finance.js?v=20261223-historical";
 import { bindShowroom, preparePhoto } from "./showroom.js?v=20261219-photo-120kb";
 import { watchForUpdates } from "./woodland-update.js?v=20261223-update-notice";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";

@@ -104,13 +104,18 @@ export function bindFinance({api,canAccess,isOwner=()=>false}){
   }
   function archiveReports(rows){
     if(!Array.isArray(rows)||!rows.length)return;
-    root.append(block("Historical Excel records (not reconciled)",[
-      note("These are original workbook figures grouped by its recorded month, not verified sales, payment dates or current balances. Do not add them to live figures. Blank amounts and inconsistent dates are unresolved.",true),
-      table(["Workbook month","Sales rows",moneyHead("Source sales"),moneyHead("Source production cost"),moneyHead("Source cash"),moneyHead("Source balance"),moneyHead("Source expenses"),"Rows to review"],rows.map(r=>[
-        r.month?monthLabel(r.month):"Month not recorded",String(r.sales_rows),numericCell(r.source_sales_kes),numericCell(r.source_cost_kes),numericCell(r.source_cash_kes),numericCell(r.source_balance_kes),numericCell(r.source_expense_kes),
-        div("",info(String(r.flagged_sales_rows)+" sales / "+String(r.flagged_expense_rows)+" expenses"),info(String(r.payment_conflicts)+" payment conflicts"))
-      ])),
-      el("p","Historical stock remains archived separately. No historical receipt was generated and no inventory was added.", "muted")
+    const inRange=r=>r.month&&r.month>="2026-03-01"&&r.month<="2026-11-01";
+    const sum=(list,k)=>list.some(r=>r[k]!==null&&r[k]!==undefined)?list.reduce((t,r)=>t+(Number(r[k])||0),0):null;
+    const cells=(label,list)=>[label,String(list.reduce((t,r)=>t+(Number(r.sales_rows)||0),0)),numericCell(sum(list,"source_sales_kes")),numericCell(sum(list,"source_cost_kes")),numericCell(sum(list,"source_cash_kes")),numericCell(sum(list,"source_balance_kes")),numericCell(sum(list,"source_expense_kes")),
+      div("",info(String(list.reduce((t,r)=>t+(Number(r.flagged_sales_rows)||0),0))+" sales / "+String(list.reduce((t,r)=>t+(Number(r.flagged_expense_rows)||0),0))+" expenses"),info(String(list.reduce((t,r)=>t+(Number(r.payment_conflicts)||0),0))+" payment conflicts"))];
+    const main=rows.filter(inRange),other=rows.filter(r=>!inRange(r));
+    const body=main.map(r=>cells(monthLabel(r.month),[r]));
+    if(main.length)body.push(cells(el("strong","Total March to November 2026"),main));
+    for(const r of other)body.push(cells(r.month?monthLabel(r.month)+" (date needs review)":"Month not recorded",[r]));
+    root.append(block("Historical records, March to November 2026 (unreconciled)",[
+      note("Unreconciled historical records from the original workbook, grouped by the month it recorded. They are not verified sales, payment dates or current balances, and they are never added to the live figures above. Blank amounts, duplicates and inconsistent dates are still under review.",true),
+      table(["Workbook month","Sales rows",moneyHead("Source sales"),moneyHead("Source production cost"),moneyHead("Source cash"),moneyHead("Source balance"),moneyHead("Source expenses"),"Rows to review"],body),
+      el("p","Read-only. Historical stock remains archived separately. No historical receipt was generated and no inventory was added.", "muted")
     ]));
   }
   function reports(d){
