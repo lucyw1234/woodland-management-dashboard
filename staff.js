@@ -1,4 +1,4 @@
-import { bindFinance } from "./finance.js?v=20261222-finance-history";
+import { bindFinance } from "./finance.js?v=20261223-manager-access";
 import { bindShowroom, preparePhoto } from "./showroom.js?v=20261219-photo-120kb";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 const config = {
@@ -298,6 +298,7 @@ async function refresh() {
     phase2FinanceEnabled = data.phase2_finance_enabled === true;
     showroomManualPaymentsEnabled = data.showroom_manual_payments_enabled === true;
     $("pc").textContent = data.products ?? "—";
+    if (data.orders != null) { $("oc").textContent = data.orders; $("orders-detail").textContent = (data.confirmed_orders ?? 0) + " confirmed · all order types"; }
     $("hc").textContent = data.handoffs ?? "—";
     $("nav-count").textContent = data.handoffs ?? "";
     $("all-attention").textContent =
@@ -312,7 +313,7 @@ async function refresh() {
     $("login").classList.add("hide");
     $("app").classList.remove("hide");
     applySalesProfile(data);
-    financeFoundationEnabled=staffRole==="owner" && data.finance_foundation_enabled===true;
+    financeFoundationEnabled=["owner","manager"].includes(staffRole) && data.finance_foundation_enabled===true;
     financeUI.setAccess(financeFoundationEnabled);
     if(!financeFoundationEnabled && !$("finances").classList.contains("hide"))selectTab("overview");
     if(staffRole==="sales"){
@@ -1209,11 +1210,8 @@ async function loadOrderFormOptions() {
   fillSelect($("order-product"),(productData.products||[]).map(x=>({id:x.id,name:x.name})),"No product selected",chosenProduct);
 }
 async function showOrders() {
-  $("oc").textContent = "—";
+  // The Orders total comes from overview (all order types); this list only shows legacy untyped orders.
   const data = await api("orders");
-  const limited = data.orders.length >= 100;
-  $("oc").textContent = data.total ?? (limited ? "≥" + data.orders.length : data.orders.length);
-  $("orders-detail").textContent = data.total == null && limited ? "Latest orders returned" : "Recorded in Supabase";
   $("orders-list").replaceChildren();
   for (const order of data.orders) {
     const card = element("article",null,"item");
@@ -1819,7 +1817,7 @@ $("phase2-receipt-search").onsubmit=event=>{event.preventDefault();void searchIs
 
 function selectTab(tab) {
   if(staffRole==="sales"&&!salesTabs.has(tab))return;
-  if(tab==="finances" && (staffRole!=="owner"||!financeFoundationEnabled))return;
+  if(tab==="finances" && (!["owner","manager"].includes(staffRole)||!financeFoundationEnabled))return;
   if(tab!=="finances")financeUI.leave();
   for (const button of document.querySelectorAll("nav button")) {
     const active = button.dataset.tab === tab;
@@ -1845,7 +1843,7 @@ function selectTab(tab) {
   window.scrollTo(0, 0);
 }
 
-const financeUI=bindFinance({api,canAccess:()=>staffRole==="owner"&&financeFoundationEnabled});
+const financeUI=bindFinance({api,canAccess:()=>["owner","manager"].includes(staffRole)&&financeFoundationEnabled,isOwner:()=>staffRole==="owner"});
 for (const button of document.querySelectorAll("nav button"))
   button.onclick = () => selectTab(button.dataset.tab);
 const showroom = bindShowroom({ api, money, showLegacyOrders, isEnabled: () => showroomOrdersEnabled, financeEnabled: () => showroomManualPaymentsEnabled, role:()=>staffRole });

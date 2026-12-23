@@ -6,7 +6,8 @@ create table woodland_finance_test_source.ready_mades(id uuid primary key,status
 create table woodland_finance_test_source.order_payments(id uuid primary key,order_id uuid,amount_kes numeric,verification_status text,paid_at timestamptz,payment_date timestamptz);
 create table woodland_finance_test_source.live_receipt_test_orders(order_id uuid);
 insert into woodland_finance_test_source.staff_accounts values
- ('a0000000-0000-4000-8000-000000000001',true,'owner'),('a0000000-0000-4000-8000-000000000002',true,'sales'),('a0000000-0000-4000-8000-000000000003',true,'manager');
+ ('a0000000-0000-4000-8000-000000000001',true,'owner'),('a0000000-0000-4000-8000-000000000002',true,'sales'),('a0000000-0000-4000-8000-000000000003',true,'manager'),
+ ('a0000000-0000-4000-8000-000000000004',true,'production'),('a0000000-0000-4000-8000-000000000005',false,'manager'),('a0000000-0000-4000-8000-000000000006',true,'accounts');
 -- @@FINANCE_MIGRATIONS@@ (inserted by run_finance_sql_tests.sh)
 create function pg_temp.eq(label text, got jsonb, key text, want numeric) returns void language plpgsql as $$
 begin
@@ -142,6 +143,24 @@ begin
   -- 13. Non-owners refused at SQL level; API roles have no grants on any finance table
   begin perform woodland_finance.monthly_report('a0000000-0000-4000-8000-000000000002','2026-03-01'); raise exception 'FAIL sales read report'; exception when insufficient_privilege then raise notice 'PASS sales refused'; end;
   begin perform woodland_finance.monthly_report('a0000000-0000-4000-8000-000000000003','2026-03-01'); raise exception 'FAIL manager read report'; exception when insufficient_privilege then raise notice 'PASS manager refused'; end;
+  -- 14. Manager access: off by default, owner-only switch, audited; other roles stay refused
+  begin perform woodland_finance.set_manager_access('a0000000-0000-4000-8000-000000000003',true,'self-approval'); raise exception 'FAIL manager enabled own access'; exception when insufficient_privilege then raise notice 'PASS manager cannot approve itself'; end;
+  begin perform woodland_finance.set_manager_access('a0000000-0000-4000-8000-000000000002',true,'x'); raise exception 'FAIL sales enabled access'; exception when insufficient_privilege then raise notice 'PASS sales cannot change access'; end;
+  begin perform woodland_finance.set_manager_access(o,true,'  '); raise exception 'FAIL empty approval note'; exception when invalid_parameter_value then raise notice 'PASS approval note required'; end;
+  perform woodland_finance.set_manager_access(o,true,'Approved by owner for all managers');
+  r:=woodland_finance.monthly_report('a0000000-0000-4000-8000-000000000003','2026-03-01');
+  if r-'current_snapshot_at' <> woodland_finance.monthly_report(o,'2026-03-01')-'current_snapshot_at' then raise exception 'FAIL manager sees different figures'; end if; raise notice 'PASS approved manager reads same report as owner';
+  perform woodland_finance.record_expense('a0000000-0000-4000-8000-000000000003','b0000000-0000-4000-8000-0000000000aa','2026-03-20','Rent','Manager test',1000,'cash',null);
+  if (select actor_id from woodland_finance.expenses where id='b0000000-0000-4000-8000-0000000000aa')<>'a0000000-0000-4000-8000-000000000003' then raise exception 'FAIL expense actor'; end if; raise notice 'PASS manager expense records manager as actor';
+  perform woodland_finance.void_expense('a0000000-0000-4000-8000-000000000003','b0000000-0000-4000-8000-0000000000aa','Manager correction');
+  if (select actor_id from woodland_finance.expense_voids where expense_id='b0000000-0000-4000-8000-0000000000aa')<>'a0000000-0000-4000-8000-000000000003' then raise exception 'FAIL void actor'; end if; raise notice 'PASS manager void records manager as actor';
+  begin perform woodland_finance.monthly_report('a0000000-0000-4000-8000-000000000002','2026-03-01'); raise exception 'FAIL sales after approval'; exception when insufficient_privilege then raise notice 'PASS sales still refused after manager approval'; end;
+  begin perform woodland_finance.monthly_report('a0000000-0000-4000-8000-000000000004','2026-03-01'); raise exception 'FAIL fundi read report'; exception when insufficient_privilege then raise notice 'PASS production (fundi) refused'; end;
+  begin perform woodland_finance.monthly_report('a0000000-0000-4000-8000-000000000006','2026-03-01'); raise exception 'FAIL accounts read report'; exception when insufficient_privilege then raise notice 'PASS accounts refused'; end;
+  begin perform woodland_finance.monthly_report('a0000000-0000-4000-8000-000000000005','2026-03-01'); raise exception 'FAIL inactive manager'; exception when insufficient_privilege then raise notice 'PASS inactive manager refused'; end;
+  perform woodland_finance.set_manager_access(o,false,'Turned off again');
+  begin perform woodland_finance.monthly_report('a0000000-0000-4000-8000-000000000003','2026-03-01'); raise exception 'FAIL manager after revoke'; exception when insufficient_privilege then raise notice 'PASS manager refused after owner turns access off'; end;
+  select count(*) into n from woodland_finance.access_policy_log where changed_by=o; if n<>2 then raise exception 'FAIL access log %',n; end if; raise notice 'PASS access changes logged with owner as actor';
   select count(*) into n from information_schema.role_table_grants where table_schema='woodland_finance' and grantee in ('anon','authenticated','service_role','PUBLIC');
   if n<>0 then raise exception 'FAIL API grants on finance tables %',n; end if; raise notice 'PASS no API grants on finance or historical tables';
   raise notice 'PHASE 4 SCENARIOS PASS';

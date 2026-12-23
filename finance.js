@@ -1,4 +1,4 @@
-/* Woodland finance workspace. All financial records are fetched through the owner-only API.
+/* Woodland finance workspace. All financial records are fetched through the finance API (owner, or managers the owner approved).
    No localStorage, cached records, direct database requests or test data in production. */
 const currency=new Intl.NumberFormat("en-KE",{minimumFractionDigits:0,maximumFractionDigits:2});
 const dateFormat=new Intl.DateTimeFormat("en-KE",{day:"numeric",month:"short",year:"numeric",timeZone:"Africa/Nairobi"});
@@ -33,7 +33,7 @@ function costValue(r){return r.ambiguous_stock_link?null:numeric(r.production_co
 function profitValue(r,price){const c=costValue(r),p=numeric(price);return c===null||p===null?null:p-c;}
 function paymentBar(r){const bar=div("finance-bar");const values=[r.initial_kes,r.subsequent_kes,r.unclassified_kes].map(v=>Math.max(0,numeric(v)??0));const total=values.reduce((a,b)=>a+b,0);for(const v of values){const s=el("span");s.style.width=(total?v/total*100:0)+"%";bar.append(s);}return bar;}
 
-export function bindFinance({api,canAccess}){
+export function bindFinance({api,canAccess,isOwner=()=>false}){
   const $=id=>document.getElementById(id),root=$("finance-results"),status=$("finance-status"),month=$("finance-month"),
     dialog=$("finance-dialog"),form=$("finance-dialog-form"),body=$("finance-dialog-body"),dialogStatus=$("finance-dialog-status"),actions=$("finance-dialog-actions"),close=$("finance-dialog-close");
   let tab="overview",page=0,epoch=0,active=false,mutationBusy=false,dialogEpoch=0,submit=null;
@@ -67,6 +67,16 @@ export function bindFinance({api,canAccess}){
       metric("Unsold stock selling value",Number(r.current_known_stock_selling_kes),r.current_unsold_items+" available or reserved items"),
       metric("Known stock investment",r.current_missing_stock_cost_count===r.current_unsold_items?null:Number(r.current_known_stock_cost_kes),r.current_missing_stock_cost_count+" missing stock costs"),
       metric("Expected stock profit",r.current_unsold_items?numeric(r.current_stock_expected_profit_kes):null,"Selling value less stock cost"))]));
+    if(isOwner())root.append(accessPanel());
+  }
+  function accessPanel(){
+    const box=block("Manager access to Finances",[el("p","Loading...","muted")]);
+    void api(path("finance_access_policy")).then(d=>{const p=d.policy||{};const on=p.managers_enabled===true;
+      box.lastChild.replaceChildren(el("p",on?"Managers can open Finances, view reports, record expenses and manage production costs. Each entry records who made it.":"Only the owner can open Finances. Managers are blocked.",""),
+        info(p.changed_by?("Last changed by "+p.changed_by+" on "+day(p.changed_at)+(p.approval_note?": "+p.approval_note:"")):"Not changed yet"),
+        div("finance-row-actions",button(on?"Turn off manager access":"Allow managers",()=>openDialog(on?"Turn off manager access":"Allow managers to use Finances",[note(on?"Managers will lose access to Finances immediately.":"All active managers will be able to view financial reports, record expenses and manage production costs."),field("Approval note","note","textarea",{maxLength:500,placeholder:"e.g. Approved by Winnie for all managers"})],"finance_set_manager_access",f=>({enabled:!on,note:f.note}),on?"Turn off":"Allow managers"))));
+    }).catch(e=>box.lastChild.replaceChildren(el("p",e.message,"finance-error")));
+    return box;
   }
   function sales(r,d,t){
     const n=monthNote(r);if(n)root.append(n);root.append(div("finance-grid",salesMetric(r),metric("Known production costs",r.order_count!==r.missing_order_cost_count?Number(r.known_order_cost_kes):null,r.missing_order_cost_count+" missing costs"),profitMetric(r)));
@@ -85,7 +95,7 @@ export function bindFinance({api,canAccess}){
   function expenses(r,d,t){
     root.append(div("finance-grid",metric("Recorded expenses",r.expense_count?Number(r.recorded_expenses_kes):null,expenseDetail(r),true),metric("Expense entries",String(r.expense_count),"Active entries in selected month")));
     root.append(note("Record business operating expenses here. Production costs belong in Sales or Stock investment. Incomplete expense records cannot establish actual profit.",true));
-    root.append(block("Expense ledger",[table(["Date","Category","Description","Method",moneyHead("Amount"),"Status / action"],d.expenses.map(e=>[day(e.expense_date),e.category,e.description,human(e.payment_method),numericCell(e.amount_kes),e.voided_at?div("",statusTag("Voided","void"),info(e.void_reason)):div("finance-row-actions",statusTag("Recorded","good"),button("Void",()=>voidExpense(e)))]),"No expense records for this month."),pager(d,t)],button("Add expense",editExpense,"primary")));
+    root.append(block("Expense ledger",[table(["Date","Category","Description","Method",moneyHead("Amount"),"Recorded by","Status / action"],d.expenses.map(e=>[day(e.expense_date),e.category,e.description,human(e.payment_method),numericCell(e.amount_kes),div("",el("span",e.recorded_by||"Not recorded"),info(day(e.recorded_at))),e.voided_at?div("",statusTag("Voided","void"),info(e.void_reason),info("by "+(e.voided_by||"Not recorded")+", "+day(e.voided_at))):div("finance-row-actions",statusTag("Recorded","good"),button("Void",()=>voidExpense(e)))]),"No expense records for this month."),pager(d,t)],button("Add expense",editExpense,"primary")));
   }
   function stock(r,d,t){
     root.append(note("Stock calculations are a current snapshot. Sold items remain in this list so you can enter their original production cost.",true));
@@ -163,7 +173,7 @@ export function bindFinance({api,canAccess}){
   function voidExpense(e){openDialog("Void expense",[note("This correction excludes the expense from totals but keeps the original record."),el("p",e.category+": "+cash(e.amount_kes)),field("Reason for correction","reason","textarea",{maxLength:1000})],"finance_void_expense",f=>({expense_id:e.id,reason:f.reason}),"Void expense");}
   async function history(kind,id){
     if(!available())return;closeDialog(true);const dt=++dialogEpoch;$("finance-dialog-title").textContent="Production cost history";body.append(el("p","Loading...","muted"));dialog.showModal();
-    let hp=0;async function loadHistory(){try{const d=await api(path("finance_cost_history",{kind,target:id,page:String(hp)}));if(dt!==dialogEpoch||!available())return;const rows=d.history.map(r=>[day(r.recorded_at),cash(r.amount_kes),r.note]);const nav=div("finance-pager",button("Previous",()=>{hp--;void loadHistory();}),el("span","Page "+(hp+1)),button("Next",()=>{hp++;void loadHistory();}));nav.firstChild.disabled=hp===0;nav.lastChild.disabled=!d.more;body.replaceChildren(table(["Recorded","Cost","Details"],rows,"No cost recorded yet."),nav);}catch(e){if(dt===dialogEpoch&&available())body.replaceChildren(el("p",e.message,"finance-error"));}}await loadHistory();
+    let hp=0;async function loadHistory(){try{const d=await api(path("finance_cost_history",{kind,target:id,page:String(hp)}));if(dt!==dialogEpoch||!available())return;const rows=d.history.map(r=>[day(r.recorded_at),cash(r.amount_kes),r.note,r.recorded_by||"Not recorded"]);const nav=div("finance-pager",button("Previous",()=>{hp--;void loadHistory();}),el("span","Page "+(hp+1)),button("Next",()=>{hp++;void loadHistory();}));nav.firstChild.disabled=hp===0;nav.lastChild.disabled=!d.more;body.replaceChildren(table(["Recorded","Cost","Details","By"],rows,"No cost recorded yet."),nav);}catch(e){if(dt===dialogEpoch&&available())body.replaceChildren(el("p",e.message,"finance-error"));}}await loadHistory();
   }
   form.onsubmit=e=>{e.preventDefault();if(submit)void submit();};
   close.onclick=()=>closeDialog();

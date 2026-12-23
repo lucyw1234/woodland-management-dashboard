@@ -15,10 +15,24 @@ function amount(v:unknown): string|null {
 function text(v:unknown,max:number): v is string { return typeof v==="string"&&v.trim().length>0&&v.trim().length<=max; }
 
 export async function finance(req:Request,u:URL,me:Staff,query:Query,reply:Reply,enabled:boolean):Promise<Response> {
-  if(me.role!=="owner")return reply({error:"Finance owner access required"},403);
+  // Only the owner and managers can reach finance; the database then decides (managers need owner approval).
+  if(!["owner","manager"].includes(me.role))return reply({error:"Finance access requires the owner or an approved manager"},403);
   if(!enabled)return reply({error:"Finance foundation is not enabled"},503);
   const action=u.searchParams.get("action");
   try {
+    const [gate]=await query("select woodland_finance.has_access($1::uuid) ok",[me.id]);
+    if(gate?.ok!==true)return reply({error:"Finance access requires the owner or an approved manager"},403);
+    if(action==="finance_access_policy"||action==="finance_set_manager_access"){
+      if(me.role!=="owner")return reply({error:"Only the owner can manage finance access"},403);
+      if(req.method==="POST"&&action==="finance_set_manager_access"){
+        const b=await req.json().catch(()=>({}));
+        if(typeof b.enabled!=="boolean"||!text(b.note,500))return reply({error:"Choose on or off and give an approval note"},400);
+        await query("select woodland_finance.set_manager_access($1::uuid,$2::boolean,$3)",[me.id,b.enabled,b.note]);
+      }
+      const [policy]=await query(`select p.managers_enabled,p.changed_at,p.approval_note,a.display_name as changed_by
+        from woodland_finance.access_policy p left join woodland.staff_accounts a on a.id=p.changed_by where p.singleton`,[]);
+      return reply({policy});
+    }
     if(req.method==="GET"){
       if(action==="finance_monthly"){
         const month=u.searchParams.get("month");
@@ -89,7 +103,9 @@ export async function finance(req:Request,u:URL,me:Staff,query:Query,reply:Reply
         const month=u.searchParams.get("month");
         if(!date(month)||!month.endsWith("-01"))return reply({error:"Select a month"},400);
         const rows=await query(`select e.id,e.expense_date,e.category,e.description,e.amount_kes,e.payment_method,e.reference,e.recorded_at,
-          v.voided_at,v.reason as void_reason from woodland_finance.expenses e left join woodland_finance.expense_voids v on v.expense_id=e.id
+          ra.display_name as recorded_by,v.voided_at,v.reason as void_reason,va.display_name as voided_by
+          from woodland_finance.expenses e left join woodland_finance.expense_voids v on v.expense_id=e.id
+          left join woodland.staff_accounts ra on ra.id=e.actor_id left join woodland.staff_accounts va on va.id=v.actor_id
           where e.expense_date >= $1::date and e.expense_date < ($1::date+interval '1 month')
           order by e.expense_date desc,e.id limit 51 offset $2`,[month,page*50]);
         return reply({expenses:rows.slice(0,50),more:rows.length>50});
@@ -97,8 +113,8 @@ export async function finance(req:Request,u:URL,me:Staff,query:Query,reply:Reply
       if(action==="finance_cost_history"){
         const target=u.searchParams.get("target"),kind=u.searchParams.get("kind");
         if(!id(target)||!["order","stock"].includes(kind??""))return reply({error:"Select a cost target"},400);
-        const rows=await query(`select revision_id,amount_kes,note,recorded_at from woodland_finance.cost_revisions
-          where ${kind==="order"?"order_id":"ready_made_id"}=$1::uuid order by revision_id desc limit 51 offset $2`,[target,page*50]);
+        const rows=await query(`select r.revision_id,r.amount_kes,r.note,r.recorded_at,a.display_name as recorded_by from woodland_finance.cost_revisions r
+          left join woodland.staff_accounts a on a.id=r.actor_id where r.${kind==="order"?"order_id":"ready_made_id"}=$1::uuid order by revision_id desc limit 51 offset $2`,[target,page*50]);
         return reply({history:rows.slice(0,50),more:rows.length>50});
       }
       return reply({error:"Unknown finance action"},404);
@@ -132,7 +148,7 @@ export async function finance(req:Request,u:URL,me:Staff,query:Query,reply:Reply
     return reply({error:"Unknown finance action"},404);
   }catch(e){
     const code=(e as {code?:string})?.code;
-    if(code==="42501")return reply({error:"Finance owner access required"},403);
+    if(code==="42501")return reply({error:"Finance access requires the owner or an approved manager"},403);
     if(code==="22023"||code==="22003"||code==="23514")return reply({error:"Invalid finance details; check the selected record and values"},400);
     if(code==="23505")return reply({error:"This request conflicts with a previously saved record"},409);
     // Do not leak SQL, staff IDs, customer data or connection details.

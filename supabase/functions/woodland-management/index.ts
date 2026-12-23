@@ -137,8 +137,13 @@ Deno.serve(async(req)=>{
         const [counts]=await query("select (select count(*) from woodland.products)::int products,(select count(*) from woodland.orders)::int orders,(select count(*) from woodland.ready_mades where status='Available' and source is distinct from 'dashboard_pilot_test')::int available_stock");
         return reply({...counts,display_name:me.display_name,role:me.role,phase2_finance_enabled:phase2Enabled,showroom_manual_payments_enabled:await manualPaymentsEnabled(BASE,query),showroom_orders_enabled:showroomOperationsEnabled});
       }
-      const x=await query("select (select count(*) from woodland.products)::int products,(select count(*) from woodland.leads)::int leads,(select count(*) from woodland.handoff_requests where request_status in ('pending','acknowledged'))::int handoffs");
-      return reply({...x[0],role:me.role,finance_foundation_enabled:me.role==="owner" && financeFoundationEnabled,phase2_finance_enabled:phase2Enabled,showroom_manual_payments_enabled:await manualPaymentsEnabled(BASE,query),showroom_orders_enabled:showroomOperationsEnabled && ["owner","manager","sales"].includes(me.role)});
+      // orders counts every order type (custom, ready-made, deferred, repair); the legacy list only held untyped orders.
+      const x=await query("select (select count(*) from woodland.products)::int products,(select count(*) from woodland.leads)::int leads,(select count(*) from woodland.handoff_requests where request_status in ('pending','acknowledged'))::int handoffs,(select count(*) from woodland.orders)::int orders,(select count(*) from woodland.orders where confirmed_at is not null and cancelled_at is null)::int confirmed_orders");
+      let financeAccess=false;
+      if(financeFoundationEnabled&&["owner","manager"].includes(me.role)){
+        try{const [g]=await query("select woodland_finance.has_access($1::uuid) ok",[me.id]);financeAccess=g?.ok===true;}catch{financeAccess=false;}
+      }
+      return reply({...x[0],role:me.role,finance_foundation_enabled:financeAccess,phase2_finance_enabled:phase2Enabled,showroom_manual_payments_enabled:await manualPaymentsEnabled(BASE,query),showroom_orders_enabled:showroomOperationsEnabled && ["owner","manager","sales"].includes(me.role)});
     }
     if(req.method==="GET"&&action==="handoffs"){
       const rows=await query("select h.id handoff_id,c.id conversation_id,l.customer_name,c.whatsapp_jid,c.control_state,h.reason,h.assigned_to,h.created_at from woodland.handoff_requests h join woodland.conversations c on c.id=h.conversation_id join woodland.leads l on l.id=c.lead_id where h.request_status in ('pending','acknowledged') order by h.created_at desc limit 60");

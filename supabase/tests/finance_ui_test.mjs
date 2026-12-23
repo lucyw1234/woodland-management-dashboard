@@ -15,7 +15,7 @@ const server=http.createServer((req,res)=>{
 await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));const origin="http://127.0.0.1:"+server.address().port;
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||"/usr/bin/chromium",args:["--no-sandbox"]});
 const fakeId="00000000-0000-4000-8000-000000000001",stockId="00000000-0000-4000-8000-000000000002",expenseId="00000000-0000-4000-8000-000000000003";
-let role="owner",enabled=true,cost=null,expense=null,failedOnce=false,requests=[],errors=[],reportDelay=0;
+let role="owner",enabled=true,managerApproved=false,cost=null,expense=null,failedOnce=false,requests=[],errors=[],reportDelay=0;
 const report=m=>({month:m,order_count:2,booked_sales_kes:80000,payment_count:3,received_kes:50000,initial_kes:30000,subsequent_kes:20000,unclassified_kes:0,total_verified_cash_in_kes:50000,excluded_verified_receipts_kes:0,missing_order_cost_count:cost===null?2:1,known_order_cost_kes:cost??0,booked_gross_profit_kes:null,expense_count:expense&&!expense.voided_at?1:0,recorded_expenses_kes:expense&&!expense.voided_at?expense.amount_kes:0,profit_after_recorded_expenses_kes:null,current_known_outstanding_kes:30000,current_pending_kes:0,current_unsold_items:1,current_known_stock_selling_kes:20000,current_missing_stock_cost_count:1,current_known_stock_cost_kes:0,current_stock_expected_profit_kes:null,historical_import_complete:false,expense_completeness_confirmed:false,current_incomplete_terms_count:0,ambiguous_stock_order_count:0,undated_verified_payment_count:0});
 const authStub=`export function createClient(){let cb;let session={access_token:'synthetic',user:{id:'fixture-owner',email:'fixture@example.invalid'}};window.testAuth={switchRole(){session={access_token:'fake-other',user:{id:'other',email:'other@example.invalid'}};cb('SIGNED_IN',session);},signOut(){session=null;cb('SIGNED_OUT',null);}};return {auth:{getSession:async()=>({data:{session}}),onAuthStateChange(f){cb=f;queueMicrotask(()=>f('INITIAL_SESSION',session));},signOut:async()=>{window.testAuth.signOut();}}};}`;
 async function setup(page){
@@ -27,10 +27,12 @@ async function setup(page){
     if(u.pathname!=="/api/woodland")return route.continue();
     const action=u.searchParams.get("action"),m=u.searchParams.get("month")??"2026-01-01",payload=route.request().postDataJSON?.();
     if(action.startsWith("finance_"))requests.push({action,payload});
-    if(action.startsWith("finance_")&&role!=="owner")return route.fulfill({status:403,json:{error:"Blocked"}});
+    const allowed=role==="owner"||(role==="manager"&&managerApproved);
+    if(action.startsWith("finance_")&&(!allowed||(action.includes("access")&&role!=="owner")))return route.fulfill({status:403,json:{error:"Blocked"}});
     let json={records:[],orders:[],products:[],ready_mades:[],handoffs:[],staff:[],workflows:[],payments:[],receipts:[]},code=200;
     switch(action){
-      case "overview":json={role,display_name:"Fixture",products:2,handoffs:0,orders:2,available_stock:1,finance_foundation_enabled:enabled&&role==="owner"};break;
+      case "overview":json={role,display_name:"Fixture",products:2,handoffs:0,orders:2,available_stock:1,finance_foundation_enabled:enabled&&allowed};break;
+      case "finance_access_policy":json={policy:{managers_enabled:managerApproved,changed_by:null}};break;
       case "finance_monthly":if(reportDelay)await new Promise(r=>setTimeout(r,reportDelay));json={report:report(m)};break;
       case "finance_cost_orders":json={orders:[{id:fakeId,external_order_id:"TEST-001",customer_name:"Synthetic customer",showroom_product:"Example sofa",confirmed_at:"2026-01-05T08:00:00+03:00",quoted_total_kes:50000,production_cost_kes:cost,ready_made_id:null}],more:false};break;
       case "finance_payments":json={payments:[{id:fakeId,external_order_id:"TEST-001",customer_name:"Synthetic customer",payment_method:"mpesa",classification:"initial",paid_at:"2026-01-05T08:00:00+03:00",amount_kes:30000}],more:false};break;
@@ -73,5 +75,7 @@ try{
  for(const entry of [{role:"sales",enabled:true},{role:"manager",enabled:true},{role:"owner",enabled:false}]){
    role=entry.role;enabled=entry.enabled;const p=await browser.newPage();await setup(p);await p.goto(origin+"/staff.html");await p.locator("#app").waitFor({state:"visible"});assert(await p.locator("#finance-nav").isHidden());await p.locator("#finance-nav").evaluate(b=>b.click());assert(await p.locator("#finances").isHidden());await p.close();
  }
- assert.deepEqual(errors,[]);console.log("Finance UI: all six tabs, cost retry idempotency, history, expense save/void, desktop/mobile, sign-out clearing and role/flag guards passed.");
+ {role="owner";enabled=true;const p=await browser.newPage();await setup(p);await p.goto(origin+"/staff.html");await p.locator("#finance-nav").click();await p.getByText("Manager access to Finances").waitFor();await p.getByText("Only the owner can open Finances. Managers are blocked.").waitFor();await p.close();}
+ {role="manager";enabled=true;managerApproved=true;const p=await browser.newPage();await setup(p);await p.goto(origin+"/staff.html");await p.locator("#finance-nav").waitFor({state:"visible"});await p.locator("#finance-nav").click();await p.locator("#finances").waitFor({state:"visible"});await p.getByText("Booked furniture sales").first().waitFor();assert(await p.getByText("Manager access to Finances").count()===0,"manager must not see owner access switch");await p.close();managerApproved=false;role="owner";}
+ assert.deepEqual(errors,[]);console.log("Finance UI: all six tabs, cost retry idempotency, history, expense save/void, desktop/mobile, sign-out clearing role/flag guards, approved-manager access and owner-only access switch passed.");
 }finally{await browser.close();server.close();}
